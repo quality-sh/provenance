@@ -120,6 +120,63 @@ pub fn technical_name_spans(
             }
         }
     }
+    spans.extend(semver_list_spans(text, &tokens, &excluded));
+    spans
+}
+
+/// Recognizes comma- or conjunction-separated SemVer component lists like
+/// "major, minor, and patch" without relaxing punctuation boundaries for
+/// general prose.
+fn semver_list_spans(
+    text: &str,
+    tokens: &[Token],
+    excluded: &impl Fn(&Token) -> bool,
+) -> Vec<Span> {
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        if excluded(&tokens[i]) || !matches!(tokens[i].folded.as_str(), "major" | "minor") {
+            i += 1;
+            continue;
+        }
+        let mut list = vec![i];
+        let mut j = i + 1;
+        while j < tokens.len() {
+            let prev = &tokens[j - 1];
+            let cur = &tokens[j];
+            if excluded(cur) {
+                break;
+            }
+            let gap = &text[prev.end..cur.start];
+            let valid_gap = gap
+                .chars()
+                .all(|c| c.is_whitespace() || matches!(c, ',' | '/'));
+            if !valid_gap {
+                break;
+            }
+            if matches!(cur.folded.as_str(), "and" | "or") {
+                j += 1;
+                continue;
+            }
+            if matches!(cur.folded.as_str(), "major" | "minor" | "patch") {
+                list.push(j);
+                j += 1;
+                continue;
+            }
+            break;
+        }
+        if list.len() >= 2 {
+            for idx in list {
+                spans.push(Span {
+                    start: tokens[idx].start,
+                    end: tokens[idx].end,
+                });
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
     spans
 }
 

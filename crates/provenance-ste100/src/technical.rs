@@ -107,12 +107,20 @@ fn software_compound(modifier: &str, head: &str) -> bool {
         "version" | "number" | "part" | "release" | "segment" | "component" | "band" | "series" => {
             matches!(
                 modifier,
-                "major" | "minor" | "patch" | "build" | "prerelease"
+                "major" | "minor" | "patch" | "build" | "prerelease" | "port"
             )
         }
-        "requirement" | "range" | "comparator" => {
+        "port" => PORT_MODIFIERS.contains(&modifier),
+        "range" | "binding" | "selection" => {
+            matches!(modifier, "version" | "release" | "prerelease" | "port")
+        }
+        "requirement" | "comparator" => {
             matches!(modifier, "version" | "release" | "prerelease")
         }
+        "link" => matches!(
+            modifier,
+            "symbolic" | "hard" | "soft" | "broken" | "file" | "directory" | "target"
+        ),
         "tag" | "label" => matches!(
             modifier,
             "build" | "metadata" | "version" | "prerelease" | "release" | "type" | "html" | "xml"
@@ -200,6 +208,9 @@ fn software_noun(before: &[&str], word: &str, after: &[&str], noun_cue: bool) ->
         "true" | "false" => BOOL_PRIOR_CUES.contains(&prior),
         "major" | "minor" => MAJOR_MINOR_NEXT.contains(&next) || MAJOR_MINOR_PRIOR.contains(&prior),
         "list" => noun_cue && matches!(after, ["of", item, ..] if LIST_OF_TARGETS.contains(item)),
+        "request" => {
+            matches!(before, [.., verb, det] if REQUEST_PRE_VERBS.contains(verb) && determiner(det))
+        }
         _ => false,
     }
 }
@@ -441,6 +452,58 @@ const CASE_MODIFIERS: &[&str] = &[
 const ROUTE_MODIFIERS: &[&str] = &[
     "http", "url", "path", "static", "dynamic", "named", "matched", "matching", "incoming",
     "client", "server", "route", "panic", "error", "default", "fallback", "api", "web",
+];
+
+const PORT_MODIFIERS: &[&str] = &[
+    "tcp",
+    "udp",
+    "http",
+    "https",
+    "default",
+    "server",
+    "listen",
+    "network",
+    "proxy",
+    "target",
+    "destination",
+    "source",
+    "explicit",
+    "numeric",
+    "custom",
+    "local",
+    "remote",
+    "same",
+    "original",
+    "different",
+];
+
+const REQUEST_PRE_VERBS: &[&str] = &[
+    "send",
+    "sends",
+    "repeat",
+    "repeats",
+    "retry",
+    "retries",
+    "forward",
+    "forwards",
+    "redirect",
+    "redirects",
+    "handle",
+    "handles",
+    "dispatch",
+    "dispatches",
+    "issue",
+    "issues",
+    "cancel",
+    "cancels",
+    "abort",
+    "aborts",
+    "parse",
+    "parses",
+    "route",
+    "routes",
+    "serve",
+    "serves",
 ];
 
 const CODE_VALUE_MODIFIERS: &[&str] = &[
@@ -814,6 +877,7 @@ const OBJECT_TAIL_BOUNDARIES: &[&str] = &[
     "if",
     "unless",
     "while",
+    "during",
     "without",
     "against",
     "as",

@@ -10,7 +10,7 @@ fn dictionary() -> DictionaryImport {
     for (class, words) in [
         (
             PartOfSpeech::Noun,
-            "backup program application option base flag key label order default zero case route request match",
+            "backup program application option base flag key label order default zero case route request match port link",
         ),
         (
             PartOfSpeech::Adjective,
@@ -211,8 +211,10 @@ fn software_technical_lexicon_accepts_software_context_and_rejects_general_prose
         "Use default options for case sensitivity.",
         "Build metadata tags allow leading zeros.",
         "Evaluate the version requirement against a release.",
-        "Order versions by major and minor numbers.",
+        "Order versions by major, minor, and patch numbers.",
         "The command returns an exit code of zero.",
+        "Keep the same port number when it repeats the request.",
+        "Skip broken symbolic links during directory traversal.",
     ] {
         assert_eq!(rejected(text, &[]), Vec::<&str>::new(), "{text}");
     }
@@ -228,6 +230,8 @@ fn software_technical_lexicon_accepts_software_context_and_rejects_general_prose
         ("Escape the building.", "Escape"),
         ("Make a request.", "request"),
         ("Take the main route.", "main"),
+        ("Inspect the port wing.", "port"),
+        ("A minor scratch appeared.", "minor"),
     ] {
         let got = rejected(text, &[]);
         assert!(
