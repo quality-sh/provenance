@@ -155,7 +155,7 @@ fn saves_stay_authoritative_after_reopen() {
 #[tokio::test]
 async fn evidence_pages_a_long_field_from_git() {
     let (temp, store) = fixture();
-    let text = "é\n".repeat(20_000);
+    let text = "é.\n\n".repeat(12_000);
     store
         .save_requirement(save(&store, json!({"description":text})))
         .unwrap();

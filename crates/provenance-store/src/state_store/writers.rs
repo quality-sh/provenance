@@ -85,6 +85,7 @@ impl StateStore {
         } = input;
         self.ensure_canonical_id_available(&scope_id, &id)?;
         super::statement_policy::ensure_statement_is_writable(self, &statement)?;
+        super::statement_policy::ensure_description_is_writable(self, description.as_deref())?;
         for parent in &refines {
             self.ensure_node_exists(&scope_id, NodeType::Requirement, parent, "--refines")?;
         }

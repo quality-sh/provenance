@@ -93,7 +93,7 @@ pub fn violation_error(diagnostics: &[StatementDiagnostic]) -> anyhow::Error {
     .into()
 }
 
-/// Checks only added records and records whose statement bytes changed.
+/// Checks only added records and records whose statement or description bytes changed.
 #[must_use]
 #[rule("rule_ste_changed_statement_selection")]
 pub fn analyze_changed_statements(
@@ -103,18 +103,24 @@ pub fn analyze_changed_statements(
     candidate_rules: &[Rule],
     dictionary: Option<&ProjectDictionary>,
 ) -> Vec<StatementDiagnostic> {
-    let requirement_base = statements_by_id(base_requirements, |record| {
+    let requirement_base = prose_by_id(base_requirements, |record| {
         (
             record.scope_id.as_str(),
             record.id.as_str(),
-            record.statement.as_str(),
+            ProseFields {
+                statement: record.statement.as_str(),
+                description: record.description.as_deref(),
+            },
         )
     });
-    let rule_base = statements_by_id(base_rules, |record| {
+    let rule_base = prose_by_id(base_rules, |record| {
         (
             record.scope_id.as_str(),
             record.id.as_str(),
-            record.statement.as_str(),
+            ProseFields {
+                statement: record.statement.as_str(),
+                description: record.description.as_deref(),
+            },
         )
     });
 
@@ -126,7 +132,10 @@ pub fn analyze_changed_statements(
             (
                 &record.scope_id,
                 record.id.as_str(),
-                record.statement.as_str(),
+                ProseFields {
+                    statement: record.statement.as_str(),
+                    description: record.description.as_deref(),
+                },
             )
         }),
         dictionary,
@@ -139,7 +148,10 @@ pub fn analyze_changed_statements(
             (
                 &record.scope_id,
                 record.id.as_str(),
-                record.statement.as_str(),
+                ProseFields {
+                    statement: record.statement.as_str(),
+                    description: record.description.as_deref(),
+                },
             )
         }),
         dictionary,
@@ -150,6 +162,7 @@ pub fn analyze_changed_statements(
             left.resource_kind,
             left.scope_id.as_str(),
             left.id.as_str(),
+            field_sort_order(left.field),
             left.span.start,
             left.span.end,
         )
@@ -157,6 +170,7 @@ pub fn analyze_changed_statements(
                 right.resource_kind,
                 right.scope_id.as_str(),
                 right.id.as_str(),
+                field_sort_order(right.field),
                 right.span.start,
                 right.span.end,
             ))
@@ -164,49 +178,100 @@ pub fn analyze_changed_statements(
     diagnostics
 }
 
-fn statements_by_id<'a, T>(
+#[derive(Clone, Copy)]
+struct ProseFields<'a> {
+    statement: &'a str,
+    description: Option<&'a str>,
+}
+
+fn field_sort_order(field: &str) -> u8 {
+    match field {
+        "statement" => 0,
+        "description" => 1,
+        _ => 2,
+    }
+}
+
+fn prose_by_id<'a, T>(
     records: &'a [T],
-    fields: impl Fn(&'a T) -> (&'a str, &'a str, &'a str),
-) -> BTreeMap<(&'a str, &'a str), &'a str> {
+    fields: impl Fn(&'a T) -> (&'a str, &'a str, ProseFields<'a>),
+) -> BTreeMap<(&'a str, &'a str), ProseFields<'a>> {
     records
         .iter()
         .map(fields)
-        .map(|(scope, id, statement)| ((scope, id), statement))
+        .map(|(scope, id, prose)| ((scope, id), prose))
         .collect()
 }
 
 fn analyze_records<'a>(
     kind: StatementRecordKind,
-    base: &BTreeMap<(&str, &str), &str>,
-    candidates: impl Iterator<Item = (&'a ScopeId, &'a str, &'a str)>,
+    base: &BTreeMap<(&str, &str), ProseFields<'_>>,
+    candidates: impl Iterator<Item = (&'a ScopeId, &'a str, ProseFields<'a>)>,
     dictionary: Option<&ProjectDictionary>,
     diagnostics: &mut Vec<StatementDiagnostic>,
 ) {
-    for (scope_id, id, statement) in candidates {
-        if base
-            .get(&(scope_id.as_str(), id))
-            .is_some_and(|base| base.as_bytes() == statement.as_bytes())
+    for (scope_id, id, candidate) in candidates {
+        let base_fields = base.get(&(scope_id.as_str(), id));
+        if base_fields
+            .is_none_or(|base| base.statement.as_bytes() != candidate.statement.as_bytes())
         {
-            continue;
+            push_field_diagnostics(
+                kind,
+                scope_id,
+                id,
+                "statement",
+                candidate.statement,
+                dictionary,
+                diagnostics,
+            );
         }
-        let report = check_statement(statement, dictionary);
-        diagnostics.extend(
-            report
-                .findings
-                .into_iter()
-                .map(|finding| StatementDiagnostic {
-                    resource_kind: kind,
-                    scope_id: scope_id.clone(),
-                    id: id.to_owned(),
-                    field: "statement",
-                    standard: report.standard,
-                    issue: report.issue,
-                    analyzer_version: report.analyzer_version.clone(),
-                    rule: finding.rule,
-                    disposition: finding.kind,
-                    span: finding.span,
-                    message: finding.message,
-                }),
-        );
+        if let Some(description) = candidate
+            .description
+            .filter(|text| !text.trim().is_empty())
+        {
+            if base_fields.is_none_or(|base| {
+                base.description.map(str::as_bytes) != Some(description.as_bytes())
+            }) {
+                push_field_diagnostics(
+                    kind,
+                    scope_id,
+                    id,
+                    "description",
+                    description,
+                    dictionary,
+                    diagnostics,
+                );
+            }
+        }
     }
+}
+
+fn push_field_diagnostics(
+    kind: StatementRecordKind,
+    scope_id: &ScopeId,
+    id: &str,
+    field: &'static str,
+    text: &str,
+    dictionary: Option<&ProjectDictionary>,
+    diagnostics: &mut Vec<StatementDiagnostic>,
+) {
+    let report = check_statement(text, dictionary);
+    diagnostics.extend(
+        report
+            .findings
+            .into_iter()
+            .map(|finding| StatementDiagnostic {
+                resource_kind: kind,
+                scope_id: scope_id.clone(),
+                id: id.to_owned(),
+                field,
+                standard: report.standard,
+                issue: report.issue,
+                analyzer_version: report.analyzer_version.clone(),
+                rule: finding.rule,
+                disposition: finding.kind,
+                span: finding.span,
+                message: finding.message,
+            }),
+    );
 }

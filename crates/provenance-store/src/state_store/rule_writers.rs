@@ -129,6 +129,7 @@ impl StateStore {
             origin_message.as_ref(),
         )?;
         super::statement_policy::ensure_statement_is_writable(self, &statement)?;
+        super::statement_policy::ensure_description_is_writable(self, description.as_deref())?;
         crate::write_error::ensure!(
             MissingReference,
             !requirement_ids.is_empty(),

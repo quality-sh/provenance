@@ -30,6 +30,7 @@ pub enum WriteFailure {
     ScopeMismatch,
     EmptyMessageBody,
     StatementInvalid {
+        field: String,
         report: provenance_ste100::Report,
     },
     InvalidDeclaration,
@@ -317,6 +318,7 @@ impl WriteError {
         }
         if let Some(error) = error.downcast_ref::<StatementWriteError>() {
             return WriteFailure::StatementInvalid {
+                field: error.field.to_owned(),
                 report: error.report.clone(),
             };
         }

@@ -252,6 +252,91 @@ fn strict_check_uses_the_imported_project_dictionary() {
     assert_eq!(statements["findings"][0]["detail"]["rule"], "1.1");
 }
 
+#[test]
+#[verifies("rule_ste_dictionary_unapproved_word", examples)]
+#[verifies("rule_ste_strict_committed_statement_gate", examples)]
+fn dictionary_gate_and_strict_check_flag_unapproved_words_in_descriptions() {
+    let (_scratch, repo, index_directory) = setup_dictionary();
+    git(&repo, &["init", "--initial-branch", "main"]);
+    git(&repo, &["config", "user.email", "test@example.test"]);
+    git(&repo, &["config", "user.name", "Test"]);
+
+    let rejected = provenance()
+        .env("PROVENANCE_STE100_INDEX_DIR", &index_directory)
+        .args([
+            "req_desc_dict",
+            "create",
+            "--type",
+            "requirement",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--scope",
+            "default",
+            "--statement",
+            "The system keeps the data.",
+            "--description",
+            &statement(),
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success());
+    let refusal = error_json(&rejected);
+    assert_eq!(refusal["kind"], "statement_invalid", "{refusal}");
+    assert_eq!(refusal["field"], "description", "{refusal}");
+    assert_named_rule_one_one_finding(&refusal["report"], UNAPPROVED_WORD);
+
+    // Commit a Requirement whose description contains an unapproved word (bypassing write gate)
+    // and confirm `provenance check --strict` flags it with `field: "description"` and Rule 1.1.
+    let req_shard = repo.join(".provenance/state/scopes/default/requirements/req.jsonl");
+    std::fs::create_dir_all(req_shard.parent().unwrap()).unwrap();
+    std::fs::write(
+        &req_shard,
+        format!(
+            "{}\n",
+            serde_json::json!({
+                "scope_id": "default",
+                "id": "req_desc_committed",
+                "statement": "The system keeps the data.",
+                "description": statement(),
+                "status": "discovery"
+            })
+        ),
+    )
+    .unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "commit unapproved description"]);
+
+    let checked = provenance()
+        .env("PROVENANCE_STE100_INDEX_DIR", &index_directory)
+        .args([
+            "check",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--strict",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(!checked.status.success());
+    let report: Value = serde_json::from_slice(&checked.stdout).unwrap();
+    let statements = report["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|category| category["category"] == "statements")
+        .unwrap();
+    assert_eq!(statements["status"], "findings");
+    assert_eq!(
+        statements["findings"][0]["detail"]["id"],
+        "req_desc_committed"
+    );
+    assert_eq!(statements["findings"][0]["detail"]["field"], "description");
+    assert_eq!(statements["findings"][0]["detail"]["rule"], "1.1");
+}
+
 fn git(repo: &std::path::Path, arguments: &[&str]) {
     let output = provenance_store::git_process::git()
         .current_dir(repo)

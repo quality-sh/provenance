@@ -113,7 +113,13 @@ impl StateStore {
                 );
                 if let Some(statement) = &input.statement {
                     required_text(statement)?;
-                    super::super::statement_policy::ensure_statement_is_writable(self, statement)?;
+                    super::super::statement_policy::ensure_statement_is_writable(store, statement)?;
+                }
+                if !input.clear_fields.contains(&RuleClearField::Description) {
+                    super::super::statement_policy::ensure_description_is_writable(
+                        store,
+                        input.description.as_deref(),
+                    )?;
                 }
                 set(&mut record.statement, input.statement);
                 set(&mut record.status, input.status);

@@ -1,6 +1,6 @@
 use super::support::{
-    create_requirement, create_rule, diagnostic, git, init, provenance, REQUIREMENTS_SHARD,
-    RULES_SHARD,
+    create_requirement, create_rule, diagnostic, diagnostic_for_field, git, init, provenance,
+    REQUIREMENTS_SHARD, RULES_SHARD,
 };
 use provenance_macros::verifies;
 use serde_json::{json, Value};
@@ -50,22 +50,26 @@ fn diagnostics(report: &Value) -> Value {
     )
 }
 
-fn rewrite_statement(repository: &std::path::Path, shard: &str, id: &str, statement: &str) {
+fn rewrite_field(repository: &std::path::Path, shard: &str, id: &str, field: &str, value: &str) {
     let path = repository.join(shard);
     let contents = std::fs::read_to_string(&path).unwrap();
     let rewritten = contents
         .lines()
         .map(|line| {
-            let mut value: Value = serde_json::from_str(line).unwrap();
-            if value["id"] == id {
-                value["statement"] = json!(statement);
+            let mut record: Value = serde_json::from_str(line).unwrap();
+            if record["id"] == id {
+                record[field] = json!(value);
             }
-            serde_json::to_string(&value).unwrap()
+            serde_json::to_string(&record).unwrap()
         })
         .collect::<Vec<_>>()
         .join("\n")
         + "\n";
     std::fs::write(path, rewritten).unwrap();
+}
+
+fn rewrite_statement(repository: &std::path::Path, shard: &str, id: &str, statement: &str) {
+    rewrite_field(repository, shard, id, "statement", statement);
 }
 
 fn repository() -> tempfile::TempDir {
@@ -331,5 +335,49 @@ fn strict_base_check_refuses_a_warning_severity_bindings_finding() {
             .to_string()
             .contains("active rule `rule_unbound` has no implementation"),
         "{report}"
+    );
+}
+
+#[test]
+#[verifies("rule_ste_strict_committed_statement_selection", examples)]
+#[verifies("rule_ste_strict_committed_statement_gate", examples)]
+fn strict_check_rejects_committed_requirement_and_rule_description_findings() {
+    let directory = repository();
+    let repo = directory.path();
+    create_requirement(repo, "req_desc", "Clean statement.");
+    create_rule(repo, "rule_desc", "Clean rule.");
+    let base = commit(repo, "base");
+
+    rewrite_field(
+        repo,
+        REQUIREMENTS_SHARD,
+        "req_desc",
+        "description",
+        "Café; bad description.",
+    );
+    rewrite_field(
+        repo,
+        RULES_SHARD,
+        "rule_desc",
+        "description",
+        "Rule; bad description.",
+    );
+    let candidate = commit(repo, "invalid descriptions");
+
+    let output = check_strict(repo, None);
+    assert!(!output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(statements(&report)["status"], "findings");
+    assert_eq!(
+        statements(&report)["context"]["candidate_commit"],
+        candidate
+    );
+    assert_eq!(statements(&report)["context"]["base_commit"], base);
+    assert_eq!(
+        diagnostics(&report),
+        json!([
+            diagnostic_for_field("requirement", "req_desc", "description", 5),
+            diagnostic_for_field("rule", "rule_desc", "description", 4),
+        ])
     );
 }
