@@ -88,14 +88,28 @@ fn get_rule(host: &Host) -> mpsc::Receiver<u16> {
 
 /// Sends `GET path` on a new thread and returns the channel of its status.
 fn get(host: &Host, path: &str) -> mpsc::Receiver<u16> {
+    let (sender, receiver) = mpsc::channel();
+    let answer = get_body(host, path);
+    std::thread::spawn(move || {
+        if let Ok((status, _)) = answer.recv() {
+            let _ = sender.send(status);
+        }
+    });
+    receiver
+}
+
+/// Sends `GET path` on a new thread and returns the channel of its status
+/// and body.
+fn get_body(host: &Host, path: &str) -> mpsc::Receiver<(u16, String)> {
     let call = request(host, "GET", path, true);
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
-        let status = match call.call() {
-            Ok(response) | Err(ureq::Error::Status(_, response)) => response.status(),
+        let response = match call.call() {
+            Ok(response) | Err(ureq::Error::Status(_, response)) => response,
             Err(error) => panic!("{error}"),
         };
-        let _ = sender.send(status);
+        let status = response.status();
+        let _ = sender.send((status, response.into_string().unwrap_or_default()));
     });
     receiver
 }
@@ -171,28 +185,24 @@ fn a_current_catch_up_read_answers_while_a_different_process_reads() {
     );
     FileExt::unlock(&lock).unwrap();
 
-    provenance(
-        repo.path(),
-        &[
-            "req_shared_edit",
-            "create",
-            "--type",
-            "requirement",
-            "--statement",
-            "The system shows each edit.",
-        ],
-        None,
+    // A change of the canonical files that no write of this host made, as
+    // a pull makes: the projection no longer agrees with the files.
+    let shard = repo
+        .path()
+        .join(".provenance/state/scopes/default/requirements/req.jsonl");
+    let text = std::fs::read_to_string(&shard).unwrap().replace(
+        "The system reads each record.",
+        "The system reads each edit.",
     );
+    replace_file(&shard, text);
     FileExt::lock_shared(&lock).unwrap();
-    let read = get(&host, "/requirements/req_shared_edit");
+    let read = get_body(&host, "/requirements/req_shared_read");
     assert!(
         read.recv_timeout(WAIT).is_err(),
-        "the catch-up of the edit waits for the reader"
+        "the catch-up of the change waits for the reader"
     );
     FileExt::unlock(&lock).unwrap();
-    assert_eq!(
-        read.recv_timeout(ANSWER).unwrap(),
-        200,
-        "the read shows the edit"
-    );
+    let (status, body) = read.recv_timeout(ANSWER).unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("The system reads each edit."), "{body}");
 }
