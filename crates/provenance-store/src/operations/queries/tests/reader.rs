@@ -11,6 +11,7 @@ mod outputs;
 mod read_only;
 mod refuse_stale;
 mod rows_bound;
+mod shared_catch_up;
 
 use super::comparison::requests;
 use super::comparison::test_stores::{self, TestStore};

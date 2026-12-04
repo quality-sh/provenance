@@ -52,7 +52,9 @@ fn repository_with_rule(policy: &str) -> tempfile::TempDir {
     );
     provenance(
         root,
-        &[RULE, "create", "--type", "rule", "--stdin", "--format", "json"],
+        &[
+            RULE, "create", "--type", "rule", "--stdin", "--format", "json",
+        ],
         Some(&json!({
             "statement": "The system keeps each record.", "severity": "medium",
             "status": "review", "requirement_ids": ["req_shared_read"]
@@ -81,7 +83,12 @@ fn lock_file(root: &Path, name: &str) -> std::fs::File {
 /// Sends `GET /rules/{RULE}` on a new thread and returns the channel of
 /// its status.
 fn get_rule(host: &Host) -> mpsc::Receiver<u16> {
-    let call = request(host, "GET", &format!("/rules/{RULE}"), true);
+    get(host, &format!("/rules/{RULE}"))
+}
+
+/// Sends `GET path` on a new thread and returns the channel of its status.
+fn get(host: &Host, path: &str) -> mpsc::Receiver<u16> {
+    let call = request(host, "GET", path, true);
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         let status = match call.call() {
@@ -122,7 +129,10 @@ fn a_read_waits_while_a_different_process_writes() {
     let lock = lock_file(repo.path(), "repository.publication.lock");
     lock.lock_exclusive().unwrap();
     let read = get_rule(&host);
-    assert!(read.recv_timeout(WAIT).is_err(), "the read waits for the write");
+    assert!(
+        read.recv_timeout(WAIT).is_err(),
+        "the read waits for the write"
+    );
     FileExt::unlock(&lock).unwrap();
     assert_eq!(read.recv_timeout(ANSWER).unwrap(), 200);
 }
@@ -143,4 +153,46 @@ fn a_read_waits_while_a_different_process_waits_to_write() {
     );
     FileExt::unlock(&turnstile).unwrap();
     assert_eq!(read.recv_timeout(ANSWER).unwrap(), 200);
+}
+
+#[test]
+#[verifies("rule_current_projection_answers_under_the_shared_lock", examples)]
+fn a_current_catch_up_read_answers_while_a_different_process_reads() {
+    let repo = repository_with_rule("catch_up");
+    let host = start(repo.path());
+    assert_eq!(answered(&host), 200);
+
+    let lock = lock_file(repo.path(), "repository.publication.lock");
+    FileExt::lock_shared(&lock).unwrap();
+    assert_eq!(
+        answered(&host),
+        200,
+        "a current read answers beside the reader"
+    );
+    FileExt::unlock(&lock).unwrap();
+
+    provenance(
+        repo.path(),
+        &[
+            "req_shared_edit",
+            "create",
+            "--type",
+            "requirement",
+            "--statement",
+            "The system shows each edit.",
+        ],
+        None,
+    );
+    FileExt::lock_shared(&lock).unwrap();
+    let read = get(&host, "/requirements/req_shared_edit");
+    assert!(
+        read.recv_timeout(WAIT).is_err(),
+        "the catch-up of the edit waits for the reader"
+    );
+    FileExt::unlock(&lock).unwrap();
+    assert_eq!(
+        read.recv_timeout(ANSWER).unwrap(),
+        200,
+        "the read shows the edit"
+    );
 }
