@@ -124,10 +124,9 @@ fn is_ignored_directory(entry: &walkdir::DirEntry) -> bool {
 /// Walks a file line by line, feeding two channels: bindings (`#[rule]`,
 /// `#[verifies]`, decorators, and calls) and comment annotations.
 ///
-/// Two lexers cooperate. The binding lexer tracks multiline strings and block
-/// comments for every language; for Rust the per-line lexical states add
-/// honest string, raw-string, and nested-comment tracking on top, gating both
-/// channels.
+/// Rust uses `rust_line_states` as its sole lexical tracker for strings,
+/// raw strings, character literals, and nested block comments. Other
+/// languages use the binding lexer for multiline strings and block comments.
 pub fn scan_file(file_path: &Utf8Path, language: Language, content: &str) -> FileScan {
     let mut annotations = Vec::new();
     let mut bindings = Vec::new();
@@ -138,21 +137,26 @@ pub fn scan_file(file_path: &Utf8Path, language: Language, content: &str) -> Fil
     let mut in_block_comment = false;
     let mut multiline_delimiter = None;
     while idx < lines.len() {
-        let started_in_multiline_string = multiline_delimiter.is_some();
-        let Some(line) = code_outside_multiline_string(
-            lines[idx],
-            multiline_style(language),
-            &mut multiline_delimiter,
-            in_block_comment,
-        ) else {
-            idx += 1;
-            continue;
-        };
-        let started_in_block_comment = in_block_comment;
-        if language != Language::Python {
-            in_block_comment =
-                block_comment_state(line, in_block_comment, language == Language::Rust);
-        }
+        let (line, started_in_block_comment, started_in_multiline_string) =
+            if let Some(style) = multiline_style(language) {
+                let started_in_multiline_string = multiline_delimiter.is_some();
+                let Some(line) = code_outside_multiline_string(
+                    lines[idx],
+                    style,
+                    &mut multiline_delimiter,
+                    in_block_comment,
+                ) else {
+                    idx += 1;
+                    continue;
+                };
+                let started_in_block_comment = in_block_comment;
+                if language != Language::Python {
+                    in_block_comment = block_comment_state(line, in_block_comment);
+                }
+                (line, started_in_block_comment, started_in_multiline_string)
+            } else {
+                (lines[idx], false, false)
+            };
         let binding = (language != Language::Rust || rust_states[idx] == RustLexicalState::Code)
             .then(|| parse_binding_line(language, line, started_in_block_comment))
             .flatten();
@@ -180,7 +184,8 @@ pub fn scan_file(file_path: &Utf8Path, language: Language, content: &str) -> Fil
             idx += 1;
             continue;
         };
-        let (comment, end_idx) = collect_annotation_comment(&lines, idx, marker_position);
+        let (comment, end_idx) =
+            collect_annotation_comment(language, &lines, idx, marker_position);
         let parsed = parse_annotations(&comment);
         warnings.extend(parsed.warnings);
         let function_name = next_function_name(language, &lines[end_idx.saturating_add(1)..]);
@@ -193,13 +198,9 @@ pub fn scan_file(file_path: &Utf8Path, language: Language, content: &str) -> Fil
                 annotation,
             });
         }
-        if language != Language::Python {
+        if !matches!(language, Language::Python | Language::Rust) {
             for consumed_line in lines.iter().take(end_idx + 1).skip(idx + 1) {
-                in_block_comment = block_comment_state(
-                    consumed_line,
-                    in_block_comment,
-                    language == Language::Rust,
-                );
+                in_block_comment = block_comment_state(consumed_line, in_block_comment);
             }
         }
         idx = end_idx + 1;
@@ -213,12 +214,14 @@ pub fn scan_file(file_path: &Utf8Path, language: Language, content: &str) -> Fil
     }
 }
 
-const fn multiline_style(language: Language) -> MultilineStyle {
+const fn multiline_style(language: Language) -> Option<MultilineStyle> {
     match language {
-        Language::JavaScript | Language::TypeScript | Language::Go => MultilineStyle::Backtick,
-        Language::Python => MultilineStyle::TripleBoth,
-        Language::Java => MultilineStyle::TripleDouble,
-        Language::Rust => MultilineStyle::RustRaw,
+        Language::JavaScript | Language::TypeScript | Language::Go => {
+            Some(MultilineStyle::Backtick)
+        }
+        Language::Python => Some(MultilineStyle::TripleBoth),
+        Language::Java => Some(MultilineStyle::TripleDouble),
+        Language::Rust => None,
     }
 }
 
@@ -353,12 +356,13 @@ fn type_name(line: &str) -> Option<String> {
 }
 
 fn collect_annotation_comment(
+    language: Language,
     lines: &[&str],
     start: usize,
     marker_position: usize,
 ) -> (String, usize) {
     let mut end = start;
-    while end + 1 < lines.len() && is_comment_continuation(lines[end + 1]) {
+    while end + 1 < lines.len() && is_comment_continuation(language, lines[end + 1]) {
         end += 1;
     }
     let mut comment = lines[start][marker_position..].to_string();
@@ -369,10 +373,12 @@ fn collect_annotation_comment(
     (comment, end)
 }
 
-fn is_comment_continuation(line: &str) -> bool {
+fn is_comment_continuation(language: Language, line: &str) -> bool {
     let trimmed = line.trim_start();
+    if language == Language::Python {
+        return trimmed.starts_with('#');
+    }
     trimmed.starts_with("//")
-        || trimmed.starts_with('#')
         || trimmed.starts_with('*')
         || trimmed.starts_with("/*")
         || trimmed.starts_with("*/")

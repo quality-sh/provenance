@@ -21,6 +21,10 @@ pub(super) fn write_scope(
         &exported.requirements,
     )?;
     provenance_store::jsonl::write_jsonl_atomic(
+        &provenance_store::shards::requirement_reviews_path(layout, scope_id),
+        &exported.requirement_reviews,
+    )?;
+    provenance_store::jsonl::write_jsonl_atomic(
         &provenance_store::shards::boundaries_path(layout, scope_id),
         &exported.boundaries,
     )?;

@@ -31,7 +31,10 @@ pub(super) fn validate_assertions(
         let packet = synthesis_packets
             .get(assertion.synthesis_packet_id.as_str())
             .ok_or_else(|| anyhow::anyhow!("assertion synthesis packet does not exist"))?;
-        validate_assertion_packet(proposal, packet)?;
+        let packet_asserts_another_proposal = aggregate.assertions.iter().any(|other| {
+            other.synthesis_packet_id == packet.id && other.proposal_id != proposal.id
+        });
+        validate_assertion_packet(proposal, packet, packet_asserts_another_proposal)?;
         validate_supporting_claims(assertion, proposal, packet, aggregate.contributions)?;
         let assertion_claims = assertion
             .supporting_claim_ids
@@ -78,24 +81,22 @@ fn validate_assertion_proposal<'a>(
 /// accepted only against a packet that qualifies its proposal.
 ///
 /// The assertion under validation was looked up through this proposal and this
-/// packet, so it already witnesses three of the facts that the must-assert
-/// reading has to establish for itself. The packet asserts this proposal and no
-/// other, by construction. The proposal cites supporting claims, because
-/// `validate_assertion_intrinsic` rejects an assertion with none and
-/// `validate_assertions` requires the assertion's claims to match the
-/// proposal's. None of those claims is contested, because
-/// `validate_supporting_claims` rejects a contested claim and names it. Those
-/// three arrive as data; the rest is read off the packet.
+/// packet. `validate_assertions` establishes whether another assertion cites
+/// this packet for a different proposal, `validate_assertion_intrinsic` and
+/// `validate_assertions` ensure the proposal cites supporting claims, and
+/// `validate_supporting_claims` rejects any contested claim. Those facts
+/// arrive as data; the rest is read off the packet.
 fn validate_assertion_packet(
     proposal: &ProposalCard,
     packet: &SynthesisPacket,
+    packet_asserts_another_proposal: bool,
 ) -> anyhow::Result<()> {
     let facts = QualificationFacts {
         packet_owns_proposal_target: packet_owns_proposal_target(packet, proposal),
         packet_adjudicates_proposal: packet_adjudicates_proposal(packet, proposal),
         blocking_evidence_gap: blocking_evidence_gap(packet),
         blocking_human_decision: blocking_human_decision(packet),
-        packet_asserts_another_proposal: false,
+        packet_asserts_another_proposal,
         proposal_has_supporting_claims: true,
         proposal_claim_contested: false,
     };

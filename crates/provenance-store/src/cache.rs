@@ -32,7 +32,6 @@ use sqlx::{ConnectOptions, SqlitePool};
 use std::fs::{File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 use std::time::Duration;
 
 /// How often a close retries the close lock while another close holds it.
@@ -86,13 +85,13 @@ pub async fn open_cache_with(
     retry: WalSwitchRetry,
 ) -> anyhow::Result<SqlitePool> {
     std::fs::create_dir_all(layout.cache_dir())?;
-    connect(cache_options(layout)?.create_if_missing(true), retry).await
+    connect(cache_options(layout).create_if_missing(true), retry).await
 }
 
 /// Opens the cache database only when the file exists.
 pub async fn open_existing_cache(layout: &ProvenanceLayout) -> anyhow::Result<SqlitePool> {
     connect(
-        cache_options(layout)?.create_if_missing(false),
+        cache_options(layout).create_if_missing(false),
         WalSwitchRetry::default(),
     )
     .await
@@ -103,7 +102,7 @@ pub async fn open_existing_cache(layout: &ProvenanceLayout) -> anyhow::Result<Sq
 /// file, and an immutable open needs neither.
 pub async fn open_immutable_cache(layout: &ProvenanceLayout) -> anyhow::Result<SqlitePool> {
     connect(
-        cache_options(layout)?
+        cache_options(layout)
             .create_if_missing(false)
             .read_only(true)
             .immutable(true),
@@ -112,11 +111,10 @@ pub async fn open_immutable_cache(layout: &ProvenanceLayout) -> anyhow::Result<S
     .await
 }
 
-fn cache_options(layout: &ProvenanceLayout) -> anyhow::Result<SqliteConnectOptions> {
-    Ok(
-        SqliteConnectOptions::from_str(&format!("sqlite://{}", layout.cache_db_path()))?
-            .journal_mode(SqliteJournalMode::Wal),
-    )
+fn cache_options(layout: &ProvenanceLayout) -> SqliteConnectOptions {
+    SqliteConnectOptions::new()
+        .filename(layout.cache_db_path())
+        .journal_mode(SqliteJournalMode::Wal)
 }
 
 /// Connects, retrying while the switch to WAL is refused as busy. The
@@ -189,6 +187,58 @@ pub(crate) async fn close_cache(pool: &SqlitePool) -> anyhow::Result<()> {
         .context("cache close task failed")?
 }
 
+/// Runs a checked `PRAGMA wal_checkpoint(PASSIVE)` before closing a writer
+/// pool so `fsync`/`fdatasync` I/O failures during WAL checkpoint surface
+/// instead of being silently discarded by `sqlite3_close()`, without blocking
+/// on concurrent readers holding a snapshot.
+pub(crate) async fn checkpoint_wal(pool: &SqlitePool) -> anyhow::Result<()> {
+    let mut connection = pool
+        .acquire()
+        .await
+        .context("acquire cache connection for WAL checkpoint")?;
+    sqlx::query_as::<_, (i64, i64, i64)>("PRAGMA wal_checkpoint(PASSIVE)")
+        .fetch_one(&mut *connection)
+        .await
+        .context("checkpoint cache WAL")?;
+    Ok(())
+}
+
+/// Whether an error chain reports a corrupt or non-database `SQLite` file
+/// (`SQLITE_CORRUPT` = 11 / extended `code & 0xff == 11`, or `SQLITE_NOTADB` = 26).
+pub(crate) fn is_corrupt_database_error(error: &anyhow::Error) -> bool {
+    error.chain().any(|source| {
+        source
+            .downcast_ref::<sqlx::Error>()
+            .and_then(sqlx::Error::as_database_error)
+            .and_then(sqlx::error::DatabaseError::code)
+            .and_then(|code| code.parse::<u32>().ok())
+            .is_some_and(|code| (code & 0xff) == 11 || code == 26)
+    })
+}
+
+/// Removes a corrupt derived cache database and its sidecar files.
+/// Callers must hold [`crate::publication::PublicationGuard`] and close any
+/// open pool on this database first.
+pub(crate) fn remove_corrupt_cache_files(layout: &ProvenanceLayout) -> anyhow::Result<()> {
+    let database = layout.cache_db_path();
+    for path in [
+        database.to_string(),
+        format!("{database}-wal"),
+        format!("{database}-shm"),
+        format!("{database}-journal"),
+    ] {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(anyhow::Error::new(error)
+                    .context(format!("remove corrupt cache file {path}")));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Closes one pool under the database's close lock.
 ///
 /// The task owns the lock file, so the caller's future can end before the
@@ -202,9 +252,38 @@ async fn close_in_order(pool: SqlitePool, path: PathBuf) -> anyhow::Result<()> {
             return Err(error);
         }
     };
+    let checkpoint = checkpoint_idle_connection(&pool).await;
     close_until_empty(&pool).await;
     drop(lock);
-    Ok(())
+    checkpoint
+}
+
+async fn checkpoint_idle_connection(pool: &SqlitePool) -> anyhow::Result<()> {
+    let connection = if let Some(connection) = pool.try_acquire() {
+        Some(connection)
+    } else {
+        tokio::task::yield_now().await;
+        pool.try_acquire()
+    };
+    let Some(mut connection) = connection else {
+        return Ok(());
+    };
+    match sqlx::query_as::<_, (i64, i64, i64)>("PRAGMA wal_checkpoint(PASSIVE)")
+        .fetch_one(&mut *connection)
+        .await
+    {
+        Ok(_) => Ok(()),
+        Err(error) if is_readonly(&error) => Ok(()),
+        Err(error) => Err(anyhow::Error::new(error).context("checkpoint cache WAL")),
+    }
+}
+
+fn is_readonly(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::code)
+        .and_then(|code| code.parse::<u32>().ok())
+        .is_some_and(|code| (code & 0xff) == 8)
 }
 
 /// Opens the close lock file and waits until this close holds it.

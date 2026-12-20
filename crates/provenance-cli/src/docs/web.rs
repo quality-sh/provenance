@@ -171,11 +171,33 @@ th { color: var(--pv-muted); font-size: 0.8rem; letter-spacing: 0.06em; text-tra
 }
 "#;
 
-pub(super) fn router(site: DocsSite) -> Router {
+pub(super) fn router(site: Arc<DocsSite>) -> Router {
     Router::new()
         .route("/assets/provenance-docs.css", get(stylesheet))
         .fallback(get(render_docs_page))
-        .with_state(Arc::new(site))
+        .with_state(site)
+}
+
+pub(super) fn static_response(site: &DocsSite, path: &str) -> crate::http_date::StaticResponse {
+    if path == "/assets/provenance-docs.css" {
+        return crate::http_date::StaticResponse {
+            status: StatusCode::OK,
+            content_type: "text/css; charset=utf-8",
+            body: DOCS_CSS.to_string(),
+        };
+    }
+    site.page_for_request_path(path).map_or_else(
+        || crate::http_date::StaticResponse {
+            status: StatusCode::NOT_FOUND,
+            content_type: "text/html; charset=utf-8",
+            body: site.render_not_found(path),
+        },
+        |page| crate::http_date::StaticResponse {
+            status: StatusCode::OK,
+            content_type: "text/html; charset=utf-8",
+            body: site.render_page(page),
+        },
+    )
 }
 
 async fn stylesheet() -> impl IntoResponse {

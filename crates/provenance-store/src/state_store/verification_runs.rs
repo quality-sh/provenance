@@ -76,7 +76,7 @@ impl StateStore {
                 file: file.clone(),
                 symbol: input.symbol.clone(),
             })?;
-        let started_at = now_millis()?;
+        let started_at = now_millis();
         let path = self.layout.verification_runs_path(&scope_id);
         let lock_path = self.layout.verification_runs_lock_path(&scope_id);
         let run = crate::jsonl::mutate_jsonl_locked(
@@ -109,7 +109,6 @@ impl StateStore {
                 Ok(run)
             },
         )?;
-        self.clear_requirement_reviews(&run.scope_id, &run.rule_id, &run.id, run.started_at)?;
         Ok(run)
     }
 
@@ -124,10 +123,10 @@ impl StateStore {
             status == VerificationRunStatus::Failed || input.error.is_none(),
             "a passed verification cannot carry an error"
         );
-        let completed_at = now_millis()?;
+        let completed_at = now_millis();
         let path = self.layout.verification_runs_path(scope_id);
         let lock_path = self.layout.verification_runs_lock_path(scope_id);
-        crate::jsonl::mutate_jsonl_locked(
+        let run = crate::jsonl::mutate_jsonl_locked(
             &path,
             &lock_path,
             |records: &mut Vec<VerificationRun>| {
@@ -147,7 +146,18 @@ impl StateStore {
                 run.error = input.error;
                 Ok(run.clone())
             },
-        )
+        )?;
+        if run.status == VerificationRunStatus::Passed {
+            let cleared_at = run.completed_at.unwrap_or(run.started_at);
+            self.clear_requirement_reviews(
+                &run.scope_id,
+                &run.rule_id,
+                &run.id,
+                run.started_at,
+                cleared_at,
+            )?;
+        }
+        Ok(run)
     }
 
     pub fn list_verification_runs(

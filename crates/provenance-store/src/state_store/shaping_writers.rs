@@ -181,7 +181,7 @@ impl StateStore {
         actor: &str,
     ) -> anyhow::Result<TopicClaim> {
         let actor = validated_actor(actor)?;
-        let claimed_at = now_ms()?;
+        let claimed_at = super::requirement_reviews::now_millis();
         self.with_repository_publication(|| {
             let current_topic = self
                 .list_topics(scope_id)?
@@ -241,7 +241,7 @@ impl StateStore {
         actor: &str,
     ) -> anyhow::Result<Question> {
         let actor = validated_actor(actor)?;
-        let claimed_at = now_ms()?;
+        let claimed_at = super::requirement_reviews::now_millis();
         self.mutate_question(scope_id, id, |question| {
             let status = ShapingStatus::Question(question.status);
             if let Some(blocking) = claim_blocking_status(status) {
@@ -467,12 +467,4 @@ fn validated_actor(actor: &str) -> anyhow::Result<String> {
     let actor = actor.trim();
     anyhow::ensure!(!actor.is_empty(), "actor must not be empty");
     Ok(actor.to_string())
-}
-
-fn now_ms() -> anyhow::Result<i64> {
-    Ok(i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_millis(),
-    )?)
 }

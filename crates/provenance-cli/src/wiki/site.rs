@@ -95,8 +95,8 @@ pub async fn serve(
     host: String,
     port: u16,
 ) -> anyhow::Result<()> {
-    let site = WikiSite::load(repo, scope, coverage)?;
-    let app = router(site);
+    let site = Arc::new(WikiSite::load(repo, scope, coverage)?);
+    let app = router(Arc::clone(&site));
     let listener = tokio::net::TcpListener::bind((host.as_str(), port))
         .await
         .with_context(|| format!("failed to bind wiki server to {host}:{port}"))?;
@@ -104,7 +104,10 @@ pub async fn serve(
         "serving Provenance wiki at http://{}",
         listener.local_addr()?
     );
-    axum::serve(listener, app).await?;
+    crate::http_date::serve_with_clock_guard(listener, app, move |path| {
+        static_response(&site, path)
+    })
+    .await?;
     Ok(())
 }
 
@@ -126,11 +129,33 @@ impl WikiSite {
     }
 }
 
-fn router(site: WikiSite) -> Router {
+fn router(site: Arc<WikiSite>) -> Router {
     Router::new()
         .route(WIKI_CSS_ROUTE, get(stylesheet))
         .fallback(get(render_wiki_page))
-        .with_state(Arc::new(site))
+        .with_state(site)
+}
+
+fn static_response(site: &WikiSite, path: &str) -> crate::http_date::StaticResponse {
+    if path == WIKI_CSS_ROUTE {
+        return crate::http_date::StaticResponse {
+            status: StatusCode::OK,
+            content_type: "text/css; charset=utf-8",
+            body: theme::WIKI_CSS.to_string(),
+        };
+    }
+    site.page_for_request_path(path).map_or_else(
+        || crate::http_date::StaticResponse {
+            status: StatusCode::NOT_FOUND,
+            content_type: "text/html; charset=utf-8",
+            body: render::render_not_found(&site.scope, path),
+        },
+        |page| crate::http_date::StaticResponse {
+            status: StatusCode::OK,
+            content_type: "text/html; charset=utf-8",
+            body: page.html.clone(),
+        },
+    )
 }
 
 async fn stylesheet() -> impl IntoResponse {

@@ -60,6 +60,7 @@ pub fn store_dictionary_index(
     directory: &Path,
 ) -> Result<PathBuf, DictionaryIndexError> {
     let path = index_path(directory, &import.identity);
+    verify_index(import, &import.identity, &path)?;
     std::fs::create_dir_all(directory).map_err(|error| io_error(directory, &error))?;
     let lock_path = path.with_extension("lock");
     let lock = OpenOptions::new()

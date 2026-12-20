@@ -37,7 +37,7 @@ pub fn count(text: &str, sentence: Sentence, protected: &ProtectedSpans) -> Coun
         let character = next_char(text, offset);
         let unit = match character {
             '"' | '“' => quoted_unit(protected, offset),
-            '(' => parenthetical_unit(text, offset),
+            '(' => parenthetical_unit(text, offset, sentence.end, protected),
             character if character.is_ascii_digit() => Some(number_unit(text, offset)),
             character if character.is_alphabetic() => Some(hyphenated_unit(text, offset)),
             _ => None,
@@ -72,11 +72,22 @@ fn quoted_unit(protected: &ProtectedSpans, start: usize) -> Option<Unit> {
     })
 }
 
-fn parenthetical_unit(text: &str, start: usize) -> Option<Unit> {
-    let relative_end = text[start + 1..].find(')')?;
+fn parenthetical_unit(
+    text: &str,
+    start: usize,
+    sentence_end: usize,
+    protected: &ProtectedSpans,
+) -> Option<Unit> {
+    let search_start = start + 1;
+    let close_offset = text[search_start..sentence_end].char_indices().find_map(
+        |(relative_offset, character)| {
+            let offset = search_start + relative_offset;
+            (character == ')' && !protected.contains_offset(offset)).then_some(offset)
+        },
+    )?;
     Some(Unit {
         start,
-        end: start + relative_end + 2,
+        end: close_offset + 1,
         kind: UnitKind::Other,
     })
 }

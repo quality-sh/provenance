@@ -39,11 +39,13 @@ pub(super) fn import_scope(
     let records = exported.sources.len()
         + exported.domains.len()
         + exported.requirements.len()
+        + exported.requirement_reviews.len()
         + exported.boundaries.len()
         + exported.topics.len()
         + exported.questions.len()
         + exported.resolutions.len()
         + exported.rules.len()
+        + exported.verification_bindings.len()
         + exported.implementation_bindings.len()
         + exported.threads.len()
         + exported.messages.len()
@@ -199,19 +201,26 @@ fn ensure_asserted_evidence_preserved(
     Ok(())
 }
 
+fn import_transaction_name() -> String {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(duration) => format!("{}-{}-{seq}", std::process::id(), duration.as_nanos()),
+        Err(error) => format!(
+            "{}-pre-{}-{seq}",
+            std::process::id(),
+            error.duration().as_nanos()
+        ),
+    }
+}
+
 fn apply_import(
     live_layout: &ProvenanceLayout,
     scope_id: &ScopeId,
     exported: &ScopeExport,
     dry_run: bool,
 ) -> anyhow::Result<()> {
-    let transaction_name = format!(
-        "{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_nanos()
-    );
+    let transaction_name = import_transaction_name();
     let transaction = create_import_transaction(live_layout, &transaction_name)?;
     let _cleanup = TransactionCleanup::new(transaction.clone(), live_layout);
     let staged_repo = transaction.join("staged-repo");

@@ -94,7 +94,11 @@ fn first_parent(repo: &Utf8Path, candidate: &str) -> anyhow::Result<Option<Strin
         String::from_utf8_lossy(&output.stderr).trim()
     );
     let object = String::from_utf8(output.stdout)?;
-    let Some(parent) = object.lines().find_map(|line| line.strip_prefix("parent ")) else {
+    let Some(parent) = object
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .find_map(|line| line.strip_prefix("parent "))
+    else {
         return Ok(None);
     };
     resolve_commit(repo, parent)

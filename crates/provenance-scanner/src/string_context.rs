@@ -33,10 +33,16 @@ pub const fn marker_is_inside_quoted_region(text: &str, marker: usize) -> bool {
         }
         let candidate = bytes[index];
         if candidate == b'\'' {
-            match quote_end(bytes, index + 1, candidate) {
-                Some(end) if end < marker => index = end + 1,
-                _ => index += 1,
+            let starts_in_word = index > 0 && is_word_byte(bytes[index - 1]);
+            if !starts_in_word {
+                if let Some(end) = single_quote_end(bytes, index + 1) {
+                    if end < marker {
+                        index = end + 1;
+                        continue;
+                    }
+                }
             }
+            index += 1;
             continue;
         }
         if (candidate == b'"' || candidate == b'`')
@@ -57,4 +63,25 @@ const fn quote_end(bytes: &[u8], mut index: usize, quote: u8) -> Option<usize> {
         }
     }
     None
+}
+
+const fn single_quote_end(bytes: &[u8], mut index: usize) -> Option<usize> {
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index += 2,
+            b'\'' => {
+                let continues_word = index + 1 < bytes.len() && is_word_byte(bytes[index + 1]);
+                if !continues_word {
+                    return Some(index);
+                }
+                index += 1;
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+const fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
 }

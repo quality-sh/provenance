@@ -1,22 +1,25 @@
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CallTarget {
+    Standalone,
+    AllowQualified,
+}
+
 /// Finds a call outside strings and comments in one source line.
 pub fn call_arguments<'a>(
     line: &'a str,
     starts_in_block_comment: bool,
     function: &str,
+    target: CallTarget,
 ) -> Option<&'a str> {
     let marker = format!("{function}(");
-    scan_line(line, starts_in_block_comment, Some(&marker), false)
+    scan_line(line, starts_in_block_comment, Some((&marker, target)))
         .0
         .map(|start| &line[start + marker.len()..])
 }
 
 /// Carries C-style block-comment state between source lines.
-pub fn block_comment_state(
-    line: &str,
-    starts_in_block_comment: bool,
-    rust_char_literals: bool,
-) -> bool {
-    scan_line(line, starts_in_block_comment, None, rust_char_literals).1
+pub fn block_comment_state(line: &str, starts_in_block_comment: bool) -> bool {
+    scan_line(line, starts_in_block_comment, None).1
 }
 
 #[derive(Clone, Copy)]
@@ -24,18 +27,13 @@ pub enum MultilineStyle {
     Backtick,
     TripleBoth,
     TripleDouble,
-    RustRaw,
 }
 
 pub fn unclosed_multiline_delimiter(line: &str, style: MultilineStyle) -> Option<(String, usize)> {
-    if matches!(style, MultilineStyle::RustRaw) {
-        return unclosed_rust_raw_delimiter(line);
-    }
     let delimiters = match style {
         MultilineStyle::Backtick => &["`"][..],
         MultilineStyle::TripleBoth => &["'''", "\"\"\""][..],
         MultilineStyle::TripleDouble => &["\"\"\""][..],
-        MultilineStyle::RustRaw => unreachable!(),
     };
     delimiters
         .iter()
@@ -66,56 +64,6 @@ pub fn code_outside_multiline_string<'a>(
         code = &code[..opening];
     }
     Some(code)
-}
-
-fn unclosed_rust_raw_delimiter(line: &str) -> Option<(String, usize)> {
-    let bytes = line.as_bytes();
-    let mut idx = 0;
-    while idx < bytes.len() {
-        if bytes[idx..].starts_with(b"//") {
-            return None;
-        }
-        if bytes[idx..].starts_with(b"/*") {
-            idx = idx + 2 + line[idx + 2..].find("*/")? + 2;
-            continue;
-        }
-        if bytes[idx] == b'"' {
-            idx = closing_plain_quote(bytes, idx + 1)? + 1;
-            continue;
-        }
-        if bytes[idx] == b'r' && at_identifier_start(bytes, idx) {
-            let after_r = &line[idx + 1..];
-            let hashes = after_r.bytes().take_while(|byte| *byte == b'#').count();
-            if after_r[hashes..].starts_with('"') {
-                let closing = format!("\"{}", "#".repeat(hashes));
-                match after_r[hashes + 1..].find(&closing) {
-                    Some(end) => idx += 1 + hashes + 1 + end + closing.len(),
-                    None => return Some((closing, idx)),
-                }
-                continue;
-            }
-        }
-        idx += 1;
-    }
-    None
-}
-
-/// The byte at `idx` starts an identifier: a raw-string `r` inside a word
-/// (as in `"reviewer"`) is string content, not a raw-string opener.
-fn at_identifier_start(bytes: &[u8], idx: usize) -> bool {
-    !idx.checked_sub(1)
-        .is_some_and(|previous| bytes[previous].is_ascii_alphanumeric() || bytes[previous] == b'_')
-}
-
-const fn closing_plain_quote(bytes: &[u8], mut idx: usize) -> Option<usize> {
-    while idx < bytes.len() {
-        match bytes[idx] {
-            b'\\' => idx += 2,
-            b'"' => return Some(idx),
-            _ => idx += 1,
-        }
-    }
-    None
 }
 
 /// Everything between a delimiter pair is string content: quotes, comment
@@ -182,8 +130,7 @@ fn unpaired_delimiter_start(
 fn scan_line(
     line: &str,
     mut in_block_comment: bool,
-    marker: Option<&str>,
-    rust_char_literals: bool,
+    marker: Option<(&str, CallTarget)>,
 ) -> (Option<usize>, bool) {
     let bytes = line.as_bytes();
     let mut quote = None;
@@ -218,18 +165,20 @@ fn scan_line(
             idx += 2;
             continue;
         }
-        if bytes[idx] == b'\'' && rust_char_literals {
-            idx = rust_character_literal_end(line, idx + 1).unwrap_or(idx) + 1;
-            continue;
-        }
         if matches!(bytes[idx], b'\'' | b'"' | b'`') {
             quote = Some(bytes[idx]);
             idx += 1;
             continue;
         }
-        if let Some(marker) = marker.filter(|marker| bytes[idx..].starts_with(marker.as_bytes())) {
-            let boundary = idx.checked_sub(1).map(|previous| bytes[previous]);
-            if !boundary.is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
+        if let Some((marker, target)) =
+            marker.filter(|(marker, _)| bytes[idx..].starts_with(marker.as_bytes()))
+        {
+            let prev_char = line[..idx].chars().next_back();
+            let at_ident_boundary =
+                !prev_char.is_some_and(|ch| ch.is_alphanumeric() || ch == '_' || ch == '$');
+            let is_member_access =
+                target == CallTarget::Standalone && line[..idx].trim_end().ends_with('.');
+            if at_ident_boundary && !is_member_access {
                 return (Some(idx), in_block_comment);
             }
             idx += marker.len();
@@ -238,21 +187,4 @@ fn scan_line(
         idx += 1;
     }
     (None, in_block_comment)
-}
-
-pub fn rust_character_literal_end(line: &str, index: usize) -> Option<usize> {
-    let bytes = line.as_bytes();
-    let content_end = if bytes.get(index) == Some(&b'\\') {
-        match bytes.get(index + 1) {
-            Some(b'x') => index + 4,
-            Some(b'u') if bytes.get(index + 2) == Some(&b'{') => {
-                index + 3 + bytes[index + 3..].iter().position(|byte| *byte == b'}')? + 1
-            }
-            Some(_) => index + 2,
-            None => return None,
-        }
-    } else {
-        index + line.get(index..)?.chars().next()?.len_utf8()
-    };
-    (bytes.get(content_end) == Some(&b'\'')).then_some(content_end)
 }

@@ -48,7 +48,7 @@ fn no_replace_rename_preserves_an_output_that_appeared() {
     std::fs::create_dir(&stage).unwrap();
     std::fs::write(stage.join("generated"), "new").unwrap();
 
-    let parent = ownership::open_directory_no_follow(temp.path()).unwrap();
+    let parent = parent_walk::open_directory_no_follow(temp.path()).unwrap();
     let error =
         replacement::rename_no_replace_at(&parent, output.parent().unwrap(), "stage", "wiki")
             .unwrap_err();

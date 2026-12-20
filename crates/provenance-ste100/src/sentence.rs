@@ -9,6 +9,19 @@ pub struct Sentence {
     pub start: usize,
     pub end: usize,
     pub indeterminate: bool,
+    pub parenthetical: bool,
+}
+
+impl Sentence {
+    pub fn counts_as_paragraph_sentence(self, text: &str) -> bool {
+        if !self.parenthetical {
+            return true;
+        }
+        let content = &text[self.start..self.end];
+        let starts_uppercase = content.chars().next().is_some_and(char::is_uppercase);
+        let has_multiple_words = content.split_whitespace().nth(1).is_some();
+        starts_uppercase && has_multiple_words
+    }
 }
 
 /// Keeps ordinary colons within a sentence and leaves list-like input indeterminate.
@@ -45,6 +58,7 @@ pub fn scan_range(text: &str, protected: &ProtectedSpans, range: Range<usize>) -
                         top_level_indeterminate
                             || !parentheses.is_empty()
                             || has_internal_sentence_punctuation(parenthetical),
+                        true,
                         &mut sentences,
                     );
                 } else {
@@ -63,6 +77,7 @@ pub fn scan_range(text: &str, protected: &ProtectedSpans, range: Range<usize>) -
                     sentence_start,
                     end,
                     top_level_indeterminate || unclear_period,
+                    false,
                     &mut sentences,
                 );
                 sentence_start = end;
@@ -78,6 +93,7 @@ pub fn scan_range(text: &str, protected: &ProtectedSpans, range: Range<usize>) -
         sentence_start,
         range.end,
         top_level_indeterminate,
+        false,
         &mut sentences,
     );
     sentences
@@ -88,6 +104,7 @@ fn push_trimmed(
     start: usize,
     end: usize,
     indeterminate: bool,
+    parenthetical: bool,
     sentences: &mut Vec<Sentence>,
 ) {
     let content = &text[start..end];
@@ -99,6 +116,7 @@ fn push_trimmed(
             start: start + leading,
             end: end - trailing,
             indeterminate: indeterminate || has_list_like_colon(trimmed),
+            parenthetical,
         });
     }
 }

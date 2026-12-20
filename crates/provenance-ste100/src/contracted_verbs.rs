@@ -38,6 +38,31 @@ fn token_ranges(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
         }
         Some((start, end))
     })
+    .filter_map(|(start, end)| trim_quote_edges(text, start, end))
+}
+
+fn trim_quote_edges(text: &str, mut start: usize, mut end: usize) -> Option<(usize, usize)> {
+    while start < end {
+        let first = text[start..end].chars().next()?;
+        if is_single_quote(first) {
+            start += first.len_utf8();
+        } else {
+            break;
+        }
+    }
+    while start < end {
+        let last = text[start..end].chars().next_back()?;
+        if is_single_quote(last) {
+            end -= last.len_utf8();
+        } else {
+            break;
+        }
+    }
+    (start < end).then_some((start, end))
+}
+
+const fn is_single_quote(character: char) -> bool {
+    matches!(character, '\'' | '\u{2018}' | '\u{2019}')
 }
 
 fn is_token_character(character: char) -> bool {

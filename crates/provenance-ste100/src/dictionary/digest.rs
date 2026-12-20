@@ -30,9 +30,17 @@ pub(super) fn normalized_data_digest(entries: &[DictionaryEntry]) -> String {
         put(&mut digest, status_label(entry.status));
         put(&mut digest, &entry.approved_meaning_or_alternatives);
         put(&mut digest, &entry.ste_example);
-        put(&mut digest, entry.non_ste_example.as_deref().unwrap_or(""));
+        put_optional(&mut digest, entry.non_ste_example.as_deref());
     }
     format!("{:x}", digest.finalize())
+}
+
+fn put_optional(digest: &mut Sha256, value: Option<&str>) {
+    match value {
+        None => put(digest, ""),
+        Some("") => digest.update(u64::MAX.to_be_bytes()),
+        Some(text) => put(digest, text),
+    }
 }
 
 fn put(digest: &mut Sha256, value: &str) {

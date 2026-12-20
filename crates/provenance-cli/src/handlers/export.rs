@@ -13,6 +13,8 @@ pub struct ScopeExport {
     pub domains: Vec<provenance_core::Domain>,
     pub requirements: Vec<provenance_core::Requirement>,
     #[serde(default)]
+    pub requirement_reviews: Vec<provenance_core::RequirementReview>,
+    #[serde(default)]
     pub boundaries: Vec<provenance_core::Boundary>,
     #[serde(default)]
     pub topics: Vec<provenance_core::Topic>,
@@ -49,6 +51,7 @@ pub fn export_scope(repo: Utf8PathBuf, scope: String) -> anyhow::Result<ScopeExp
             sources: store.list_sources(&scope_id)?,
             domains: store.list_domains(&scope_id)?,
             requirements: store.list_requirements(&scope_id)?,
+            requirement_reviews: store.list_requirement_reviews(&scope_id)?,
             boundaries: store.list_boundaries(&scope_id)?,
             topics: store.list_topics(&scope_id)?,
             questions: store.list_questions(&scope_id)?,

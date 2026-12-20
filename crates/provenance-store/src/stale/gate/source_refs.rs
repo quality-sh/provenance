@@ -1,4 +1,4 @@
-use super::super::git::{ChangeKind, ChangedFile, LineSpan};
+use super::super::git::{ChangeKind, ChangedFile};
 use crate::cache::GraphEvidenceReference;
 use crate::code_refs::{parse_code_ref, parse_code_refs, CodeRef, LineRange};
 use camino::Utf8Path;
@@ -59,8 +59,8 @@ fn path_site(
             (path.to_path_buf(), EvidenceDiffState::Gone, None)
         }
         Some(change) if change.kind == ChangeKind::Renamed => {
-            let state = if !change.new_lines.is_empty()
-                && reference_lines_changed(&code_ref.lines, &change.new_lines)
+            let state = if (!change.new_lines.is_empty() || !change.old_lines.is_empty())
+                && reference_lines_changed(&code_ref.lines, change)
             {
                 EvidenceDiffState::Touched
             } else {
@@ -72,7 +72,7 @@ fn path_site(
                 Some(change.old_path.clone()),
             )
         }
-        Some(change) if reference_lines_changed(&code_ref.lines, &change.new_lines) => {
+        Some(change) if reference_lines_changed(&code_ref.lines, change) => {
             (path.to_path_buf(), EvidenceDiffState::Touched, None)
         }
         Some(_) | None => (path.to_path_buf(), EvidenceDiffState::Untouched, None),
@@ -94,15 +94,19 @@ fn path_site(
     }
 }
 
-fn reference_lines_changed(ranges: &[LineRange], changes: &[LineSpan]) -> bool {
+fn reference_lines_changed(ranges: &[LineRange], change: &ChangedFile) -> bool {
     ranges.is_empty()
         || ranges.iter().any(|range| {
-            changes.iter().any(|change| {
-                change.intersects(
-                    range.start as usize,
-                    range.end.unwrap_or(range.start) as usize,
-                )
-            })
+            let start = range.start as usize;
+            let end = range.end.unwrap_or(range.start) as usize;
+            change
+                .new_lines
+                .iter()
+                .any(|span| span.intersects(start, end))
+                || change
+                    .old_lines
+                    .iter()
+                    .any(|span| span.intersects(start, end))
         })
 }
 

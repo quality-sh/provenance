@@ -121,18 +121,15 @@ fn qualification_facts(
     proposal: &ProposalCard,
     assertions: &[AssertionRecord],
 ) -> QualificationFacts {
-    let packet_has_assertion = assertions
-        .iter()
-        .any(|assertion| assertion.synthesis_packet_id == packet.id);
-    let packet_asserts_proposal = assertions.iter().any(|assertion| {
-        assertion.synthesis_packet_id == packet.id && assertion.proposal_id == proposal.id
+    let packet_asserts_another_proposal = assertions.iter().any(|assertion| {
+        assertion.synthesis_packet_id == packet.id && assertion.proposal_id != proposal.id
     });
     QualificationFacts {
         packet_owns_proposal_target: packet_owns_proposal_target(packet, proposal),
         packet_adjudicates_proposal: packet_adjudicates_proposal(packet, proposal),
         blocking_evidence_gap: blocking_evidence_gap(packet),
         blocking_human_decision: blocking_human_decision(packet),
-        packet_asserts_another_proposal: packet_has_assertion && !packet_asserts_proposal,
+        packet_asserts_another_proposal,
         proposal_has_supporting_claims: !proposal.traceability.supporting_claim_ids.is_empty(),
         proposal_claim_contested: packet.contested_claims.iter().any(|contested| {
             proposal

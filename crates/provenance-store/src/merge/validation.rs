@@ -17,11 +17,15 @@
 use anyhow::Context;
 use camino::Utf8Path;
 use provenance_core::model::relations::{missing_required, required_refusal, RelationOwner};
-use provenance_core::{Boundary, Question, Requirement, Resolution, Rule, Source, Topic};
+use provenance_core::{
+    Boundary, Question, Requirement, RequirementReview, Resolution, Rule, Source, Topic,
+};
 use serde_json::Value;
 
 use super::CanonicalRecord;
-use crate::state_store::readers::ensure_supported_ideation_landing_versions;
+use crate::state_store::readers::{
+    ensure_supported_ideation_landing_versions, ensure_supported_record_version,
+};
 use crate::statement_analysis::{analyze_changed_statements, StatementDiagnostic};
 
 /// The record type a shard holds, read off the repository path of the file
@@ -37,7 +41,9 @@ pub enum ShardFamily {
     IdeationLandings,
     /// `.provenance/state/scopes/<scope>/sources/*.jsonl`
     Sources,
-    /// `.provenance/state/scopes/<scope>/requirements/*.jsonl`
+    /// `.provenance/state/scopes/<scope>/requirements/review.jsonl`
+    RequirementReviews,
+    /// `.provenance/state/scopes/<scope>/requirements/*.jsonl` (excluding `review.jsonl`)
     Requirements,
     /// `.provenance/state/scopes/<scope>/resolutions/*.jsonl`
     Resolutions,
@@ -77,6 +83,9 @@ impl ShardFamily {
         let Some(directory) = path.parent() else {
             return Self::Unrecognized;
         };
+        if path.file_name() == Some("review.jsonl") && is_scoped_family(path, "requirements") {
+            return Self::RequirementReviews;
+        }
         if let Some((_, family)) = SCOPED_FAMILIES
             .iter()
             .find(|(name, _)| is_scoped_family(path, name))
@@ -120,17 +129,31 @@ pub fn validate_merged_records(
     match ShardFamily::for_shard_path(shard_path) {
         ShardFamily::IdeationLandings => {
             for (index, record) in records.iter().enumerate() {
+                ensure_supported_record_version(shard_path, index + 1, record)?;
                 ensure_supported_ideation_landing_versions(shard_path, index + 1, record)?;
             }
             Ok(())
         }
-        ShardFamily::Sources => validate_typed_records::<Source>(records, "source"),
-        ShardFamily::Requirements => validate_typed_records::<Requirement>(records, "requirement"),
-        ShardFamily::Resolutions => validate_typed_records::<Resolution>(records, "resolution"),
-        ShardFamily::Rules => validate_typed_records::<Rule>(records, "rule"),
-        ShardFamily::Topics => validate_typed_records::<Topic>(records, "topic"),
-        ShardFamily::Questions => validate_typed_records::<Question>(records, "question"),
-        ShardFamily::Boundaries => validate_typed_records::<Boundary>(records, "boundary"),
+        ShardFamily::RequirementReviews => {
+            ensure_supported_versions(shard_path, records)?;
+            deserialize_records::<RequirementReview>(records, "requirement review")?;
+            Ok(())
+        }
+        ShardFamily::Sources => validate_typed_records::<Source>(shard_path, records, "source"),
+        ShardFamily::Requirements => {
+            validate_typed_records::<Requirement>(shard_path, records, "requirement")
+        }
+        ShardFamily::Resolutions => {
+            validate_typed_records::<Resolution>(shard_path, records, "resolution")
+        }
+        ShardFamily::Rules => validate_typed_records::<Rule>(shard_path, records, "rule"),
+        ShardFamily::Topics => validate_typed_records::<Topic>(shard_path, records, "topic"),
+        ShardFamily::Questions => {
+            validate_typed_records::<Question>(shard_path, records, "question")
+        }
+        ShardFamily::Boundaries => {
+            validate_typed_records::<Boundary>(shard_path, records, "boundary")
+        }
         ShardFamily::Unrecognized => Ok(()),
     }
 }
@@ -177,13 +200,25 @@ fn is_scoped_family(path: &Utf8Path, family: &str) -> bool {
             .is_some_and(|path| path.file_name() == Some("state"))
 }
 
-/// Every record deserializes as the family's type and carries each required
-/// relation: serde builds an empty list without complaint, so the check
-/// runs here.
+fn ensure_supported_versions(
+    shard_path: &Utf8Path,
+    records: &[CanonicalRecord],
+) -> anyhow::Result<()> {
+    for (index, record) in records.iter().enumerate() {
+        ensure_supported_record_version(shard_path, index + 1, record)?;
+    }
+    Ok(())
+}
+
+/// Every record uses the supported schema version, deserializes as the
+/// family's type, and carries each required relation: serde builds an empty
+/// list without complaint, so the check runs here.
 fn validate_typed_records<T: serde::de::DeserializeOwned + RelationOwner>(
+    shard_path: &Utf8Path,
     records: &[CanonicalRecord],
     kind: &str,
 ) -> anyhow::Result<()> {
+    ensure_supported_versions(shard_path, records)?;
     for record in deserialize_records::<T>(records, kind)? {
         if let Some(decl) = missing_required(&record) {
             anyhow::bail!(
@@ -347,6 +382,51 @@ mod tests {
             .to_string();
 
         assert!(error.contains("record contribution_future"), "{error}");
+        assert!(
+            error.contains(&format!(
+                "schema_version {}",
+                SUPPORTED_SCHEMA_VERSION.0 + 1
+            )),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn recognizes_and_validates_requirement_review_shards() {
+        let shard = Utf8Path::new(".provenance/state/scopes/default/requirements/review.jsonl");
+        assert_eq!(
+            ShardFamily::for_shard_path(shard),
+            ShardFamily::RequirementReviews
+        );
+        let review = serde_json::json!({
+            "schema_version": SUPPORTED_SCHEMA_VERSION.0,
+            "scope_id": "default",
+            "id": "rev_1",
+            "rule_id": "rule_1",
+            "requirement_id": "req_1",
+            "field": "statement",
+            "before": "Old.",
+            "after": "New.",
+            "changed_at": 1,
+        });
+        validate_merged_records(shard, &[review]).unwrap();
+    }
+
+    #[test]
+    fn rejects_unsupported_schema_version_on_typed_shards() {
+        let bad = serde_json::json!({
+            "schema_version": SUPPORTED_SCHEMA_VERSION.0 + 1,
+            "scope_id": "default",
+            "id": "rule_future",
+            "statement": "The merged rule shall hold.",
+            "status": "active",
+            "severity": "high",
+            "requirement_ids": ["req_one"],
+        });
+        let error = validate_merged_records(rules_path(), &[bad])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("record rule_future"), "{error}");
         assert!(
             error.contains(&format!(
                 "schema_version {}",

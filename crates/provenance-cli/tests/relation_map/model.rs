@@ -63,6 +63,8 @@ pub enum Clear {
     Cli(&'static [&'static str], Value),
     /// An `sdk` operation, after which the sdk read answers `expect`.
     Sdk(&'static str, Value, Value),
+    /// Begins and completes a passing verification run, after which the sdk read answers `expect`.
+    PassedVerification(Value, Value),
     /// The record never changes this field after creation.
     Immutable,
     /// The field is set once and no command clears it.
@@ -251,6 +253,24 @@ impl Runner {
                     Read::Output { pointer, .. } => self.check(row, &cleared, pointer, expect),
                     _ => panic!("row {} clears a field it does not read back", row.number),
                 }
+            }
+            Clear::PassedVerification(request, expect) => {
+                let run = self.sdk("begin-verification", request);
+                self.sdk(
+                    "complete-verification",
+                    &json!({"run": run["id"], "status": "passed"}),
+                );
+                let Read::Sdk {
+                    operation,
+                    request,
+                    pointer,
+                    ..
+                } = &row.read
+                else {
+                    panic!("row {} clears a field it does not read back", row.number);
+                };
+                let answer = self.sdk(operation, request);
+                self.check(row, &answer, pointer, expect);
             }
             Clear::Immutable | Clear::None => {}
         }

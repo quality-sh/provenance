@@ -7,7 +7,7 @@
 use std::str::FromStr;
 
 use super::Language;
-use crate::binding_lexer::call_arguments;
+use crate::binding_lexer::{call_arguments, CallTarget};
 use crate::parser::Verification;
 
 pub(super) fn parse_binding_line(
@@ -21,7 +21,8 @@ pub(super) fn parse_binding_line(
             .flatten(),
         Language::Python => parse_python_decorator(line),
         Language::JavaScript | Language::TypeScript => parse_script_call(line, in_block_comment),
-        Language::Go | Language::Java => parse_rule_call(line, in_block_comment),
+        Language::Go => parse_rule_call(line, in_block_comment, CallTarget::Standalone),
+        Language::Java => parse_rule_call(line, in_block_comment, CallTarget::AllowQualified),
     }
 }
 
@@ -38,16 +39,20 @@ fn parse_python_decorator(line: &str) -> Option<(String, Option<Verification>)> 
 }
 
 fn parse_script_call(line: &str, in_block_comment: bool) -> Option<(String, Option<Verification>)> {
-    if let Some(rest) = call_arguments(line, in_block_comment, "verifies") {
+    if let Some(rest) = call_arguments(line, in_block_comment, "verifies", CallTarget::Standalone) {
         let (rule_id, after_id) = quoted_literal(rest)?;
         let method = argument_after_comma(after_id)?;
         return Some((rule_id, Some(Verification::from_str(method).ok()?)));
     }
-    parse_rule_call(line, in_block_comment)
+    parse_rule_call(line, in_block_comment, CallTarget::Standalone)
 }
 
-fn parse_rule_call(line: &str, in_block_comment: bool) -> Option<(String, Option<Verification>)> {
-    let rest = call_arguments(line, in_block_comment, "rule")?;
+fn parse_rule_call(
+    line: &str,
+    in_block_comment: bool,
+    target: CallTarget,
+) -> Option<(String, Option<Verification>)> {
+    let rest = call_arguments(line, in_block_comment, "rule", target)?;
     let (rule_id, after_id) = quoted_literal(rest)?;
     after_id
         .trim_start()
@@ -80,23 +85,36 @@ fn argument_after_comma(rest: &str) -> Option<&str> {
 }
 
 /// Recognizes single-line `#[rule("id")]` and `#[verifies("id", method)]`
-/// attributes. The proc macros reject malformed arguments at compile time, so
-/// anything found in compiling code is well-formed; lines that do not match
-/// are silently skipped.
+/// attributes. Requires a closed `)]` delimiter and ignores trailing comments
+/// or items after `)]`.
 fn parse_attribute_line(line: &str) -> Option<(String, Option<Verification>)> {
     let trimmed = line.trim_start();
     if let Some(rest) = trimmed.strip_prefix("#[rule(") {
-        return Some((string_literal(rest)?, None));
+        let (rule_id, after_literal) = string_literal(rest.trim_start())?;
+        close_attribute_delimiters(after_literal)?;
+        return Some((rule_id, None));
     }
     let rest = trimmed.strip_prefix("#[verifies(")?;
-    let rule_id = string_literal(rest)?;
-    let after_literal = rest.split_once(',')?.1;
-    let method = after_literal.trim().trim_end_matches(")]").trim();
+    let (rule_id, after_literal) = string_literal(rest.trim_start())?;
+    let after_comma = after_literal.trim_start().strip_prefix(',')?.trim_start();
+    let method_len = after_comma
+        .bytes()
+        .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+        .count();
+    let method = &after_comma[..method_len];
+    close_attribute_delimiters(&after_comma[method_len..])?;
     Some((rule_id, Some(Verification::from_str(method).ok()?)))
 }
 
-fn string_literal(rest: &str) -> Option<String> {
+fn close_attribute_delimiters(rest: &str) -> Option<&str> {
+    rest.trim_start()
+        .strip_prefix(')')?
+        .trim_start()
+        .strip_prefix(']')
+}
+
+fn string_literal(rest: &str) -> Option<(String, &str)> {
     let after_quote = rest.strip_prefix('"')?;
-    let (literal, _) = after_quote.split_once('"')?;
-    (!literal.is_empty()).then(|| literal.to_string())
+    let (literal, remainder) = after_quote.split_once('"')?;
+    (!literal.is_empty()).then(|| (literal.to_string(), remainder))
 }

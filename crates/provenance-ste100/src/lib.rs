@@ -237,17 +237,21 @@ fn paragraph_sentence_findings(
         .into_iter()
         .filter_map(|paragraph| {
             let sentences = sentence::scan_range(text, protected, paragraph.clone());
-            (sentences.len() > 6 && sentences.iter().all(|sentence| !sentence.indeterminate)).then(
-                || Finding {
-                    rule: RuleNumber::SixSix,
-                    kind: FindingKind::Violation,
-                    span: Span {
-                        start: paragraph.start,
-                        end: paragraph.end,
-                    },
-                    message: PARAGRAPH_LENGTH_MESSAGE.to_owned(),
+            let paragraph_sentence_count = sentences
+                .iter()
+                .filter(|sentence| sentence.counts_as_paragraph_sentence(text))
+                .count();
+            (paragraph_sentence_count > 6
+                && sentences.iter().all(|sentence| !sentence.indeterminate))
+            .then(|| Finding {
+                rule: RuleNumber::SixSix,
+                kind: FindingKind::Violation,
+                span: Span {
+                    start: paragraph.start,
+                    end: paragraph.end,
                 },
-            )
+                message: PARAGRAPH_LENGTH_MESSAGE.to_owned(),
+            })
         })
         .collect()
 }

@@ -6,7 +6,10 @@
 
 use super::units::{self, Unit};
 use super::{family_rows, relation_rows, stamp, validation};
-use crate::cache::{open_cache, revision_digest_from_stored_rows, ProjectionFamily};
+use crate::cache::{
+    checkpoint_wal, close_cache, is_corrupt_database_error, open_cache, remove_corrupt_cache_files,
+    revision_digest_from_stored_rows, ProjectionFamily,
+};
 use crate::{canonical_digest, layout::ProvenanceLayout, migrations, publication};
 use provenance_core::ScopeId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,13 +33,38 @@ pub struct CatchUpReport {
 
 pub async fn catch_up_state(layout: &ProvenanceLayout) -> anyhow::Result<CatchUpReport> {
     let guard = publication::publication_guard(layout).await?;
+    match catch_up_state_once(&guard, layout).await {
+        Ok(report) => Ok(report),
+        Err(error) if is_corrupt_database_error(&error) => {
+            remove_corrupt_cache_files(layout)?;
+            catch_up_state_once(&guard, layout).await
+        }
+        Err(error) => Err(error),
+    }
+}
+
+async fn catch_up_state_once(
+    guard: &publication::PublicationGuard,
+    layout: &ProvenanceLayout,
+) -> anyhow::Result<CatchUpReport> {
     let pool = open_cache(layout).await?;
-    let report = catch_up_with_guard(&guard, &pool, layout).await;
-    // Close rather than drop. A dropped pool releases its file handles
-    // asynchronously, and on Windows a later delete of the database file
-    // races that release.
-    crate::cache::close_cache(&pool).await?;
-    report
+    let report = catch_up_with_guard(guard, &pool, layout).await;
+    match report {
+        Ok(report) => {
+            let checkpoint = checkpoint_wal(&pool).await;
+            // Close rather than drop. A dropped pool releases its file handles
+            // asynchronously, and on Windows a later delete of the database file
+            // races that release.
+            let closed = close_cache(&pool).await;
+            checkpoint?;
+            closed?;
+            Ok(report)
+        }
+        Err(error) => {
+            let _ = close_cache(&pool).await;
+            Err(error)
+        }
+    }
 }
 
 /// One catch-up pass on the caller's pool, for a caller that holds the

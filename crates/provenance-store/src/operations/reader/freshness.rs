@@ -66,12 +66,27 @@ pub(super) async fn run(
 #[rule("rule_read_holds_guard_for_freshness_only")]
 async fn catch_up(layout: &ProvenanceLayout) -> anyhow::Result<SqlitePool> {
     let guard = publication_guard(layout).await?;
+    let pool = match catch_up_once(&guard, layout).await {
+        Ok(pool) => pool,
+        Err(error) if crate::cache::is_corrupt_database_error(&error) => {
+            crate::cache::remove_corrupt_cache_files(layout)?;
+            catch_up_once(&guard, layout).await?
+        }
+        Err(error) => return Err(error),
+    };
+    drop(guard);
+    Ok(pool)
+}
+
+async fn catch_up_once(
+    guard: &crate::publication::PublicationGuard,
+    layout: &ProvenanceLayout,
+) -> anyhow::Result<SqlitePool> {
     let pool = open_cache(layout).await?;
-    if let Err(error) = catch_up_with_guard(&guard, &pool, layout).await {
-        crate::cache::close_cache(&pool).await?;
+    if let Err(error) = catch_up_with_guard(guard, &pool, layout).await {
+        let _ = crate::cache::close_cache(&pool).await;
         return Err(error);
     }
-    drop(guard);
     Ok(pool)
 }
 
@@ -88,6 +103,37 @@ async fn stored(layout: &ProvenanceLayout, error: anyhow::Error) -> anyhow::Resu
             database: layout.cache_db_path(),
             because: format!(" (catch-up failed: {text})"),
         })?;
+    let has_revision: Result<Option<i64>, sqlx::Error> =
+        sqlx::query_scalar("SELECT 1 FROM projection_revision LIMIT 1")
+            .fetch_optional(&pool)
+            .await;
+    match has_revision {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            crate::cache::close_cache(&pool).await?;
+            return Err(ReadRefusal::NoProjection {
+                database: layout.cache_db_path(),
+                because: format!(" (catch-up failed: {text})"),
+            }
+            .into());
+        }
+        Err(error) if is_missing_table(&error) => {
+            crate::cache::close_cache(&pool).await?;
+            return Err(ReadRefusal::NoProjection {
+                database: layout.cache_db_path(),
+                because: format!(" (catch-up failed: {text})"),
+            }
+            .into());
+        }
+        Err(error) => {
+            let _ = crate::cache::close_cache(&pool).await;
+            return Err(error.into());
+        }
+    }
+    if let Err(error) = ensure_current_schema(&pool, layout).await {
+        crate::cache::close_cache(&pool).await?;
+        return Err(error);
+    }
     Ok(Freshness {
         pool,
         snapshot: None,

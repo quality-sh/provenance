@@ -183,6 +183,8 @@ impl StateStore {
         )?;
         ensure_resolutions_exist(self, scope_id, &requirements, &rules)?;
         ensure_acyclic(&requirements)?;
+        ensure_acyclic(&sources)?;
+        ensure_acyclic(&rules)?;
         let graph = DesiredTypedGraph {
             spec: &spec,
             owner: &input.declared_by,
@@ -243,7 +245,7 @@ impl StateStore {
         if changes.is_empty() {
             return Ok(());
         }
-        let changed_at = requirement_reviews::now_millis()?;
+        let changed_at = requirement_reviews::now_millis();
         let mut reviews = Vec::new();
         for change in changes {
             let mut rule_ids = self.rule_ids_for_requirement(scope_id, &change.requirement_id)?;

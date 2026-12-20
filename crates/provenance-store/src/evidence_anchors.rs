@@ -106,6 +106,7 @@ trait AnchoredSite: Clone {
     fn file_path(&self) -> &camino::Utf8Path;
     fn line(&self) -> usize;
     fn anchor(&self) -> Option<&EvidenceAnchor>;
+    fn anchor_state(&self) -> AnchorState;
     fn mark(
         &mut self,
         state: AnchorState,
@@ -131,6 +132,10 @@ impl AnchoredSite for AnnotationResult {
 
     fn anchor(&self) -> Option<&EvidenceAnchor> {
         self.anchor.as_ref()
+    }
+
+    fn anchor_state(&self) -> AnchorState {
+        self.anchor_state
     }
 
     fn mark(
@@ -164,6 +169,10 @@ impl AnchoredSite for BindingResult {
         self.anchor.as_ref()
     }
 
+    fn anchor_state(&self) -> AnchorState {
+        self.anchor_state
+    }
+
     fn mark(
         &mut self,
         state: AnchorState,
@@ -195,7 +204,11 @@ fn reconcile_sites<S: AnchoredSite>(
     let tracked = baseline
         .iter()
         .enumerate()
-        .filter(|(_, site)| site.anchor().is_some() && paths.contains(site.file_path()))
+        .filter(|(_, site)| {
+            site.anchor_state() != AnchorState::Gone
+                && site.anchor().is_some()
+                && paths.contains(site.file_path())
+        })
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
     let mut reconciliation = Reconciliation {

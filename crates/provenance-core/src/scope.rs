@@ -37,7 +37,10 @@ pub fn resolve_scope(
     manifest: &Manifest,
     repo_relative_path: &Utf8Path,
 ) -> Result<ScopeId, ScopeResolutionError> {
-    if let Some(scope) = explicit.or_else(|| env.get("PROVENANCE_SCOPE")) {
+    let env_scope = env
+        .get("PROVENANCE_SCOPE")
+        .filter(|value| !value.is_empty());
+    if let Some(scope) = explicit.or(env_scope) {
         return manifest
             .scopes
             .iter()
@@ -53,11 +56,23 @@ pub fn resolve_scope(
             scope.path_prefix.as_path().as_str() == "."
                 || repo_relative_path.starts_with(scope.path_prefix.as_path())
         })
-        .max_by_key(|scope| scope.path_prefix.as_path().as_str().len())
+        .max_by(|left, right| {
+            prefix_specificity(left.path_prefix.as_path().as_str())
+                .cmp(&prefix_specificity(right.path_prefix.as_path().as_str()))
+                .then_with(|| right.id.as_str().cmp(left.id.as_str()))
+        })
         .map(|scope| scope.id.clone())
         .ok_or_else(|| ScopeResolutionError::MissingScope {
             path: repo_relative_path.to_string(),
         })
+}
+
+fn prefix_specificity(prefix: &str) -> (bool, usize) {
+    if prefix == "." {
+        (false, 0)
+    } else {
+        (true, prefix.len())
+    }
 }
 
 #[cfg(test)]

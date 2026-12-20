@@ -75,7 +75,7 @@ fn scan_tokens(text: &str) -> Vec<Token> {
         tokens.push(Token {
             start,
             end,
-            folded: text[start..end].to_lowercase(),
+            folded: fold_word(&text[start..end]),
             identifier: is_identifier_edge(before) || is_identifier_edge(after),
         });
         position = close + 1;
@@ -95,6 +95,10 @@ fn continues_word(characters: &[(usize, char)], position: usize) -> bool {
     characters
         .get(position + 1)
         .is_some_and(|(_, next)| next.is_alphabetic())
+}
+
+fn fold_word(text: &str) -> String {
+    text.to_lowercase().replace('\u{2019}', "'")
 }
 
 fn is_identifier_edge(character: Option<char>) -> bool {
@@ -121,7 +125,7 @@ impl VocabularyIndex {
         };
         for entry in &dictionary.entries {
             for form in &entry.word_forms {
-                let folded = form.to_lowercase();
+                let folded = fold_word(form);
                 let words: Vec<String> = folded.split_whitespace().map(str::to_owned).collect();
                 match words.as_slice() {
                     [] => {}

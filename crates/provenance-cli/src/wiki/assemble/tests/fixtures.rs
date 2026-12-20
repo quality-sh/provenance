@@ -196,6 +196,7 @@ pub(super) fn empty_state() -> ScopeExport {
         sources: vec![],
         domains: vec![],
         requirements: vec![],
+        requirement_reviews: vec![],
         boundaries: vec![],
         topics: vec![],
         questions: vec![],

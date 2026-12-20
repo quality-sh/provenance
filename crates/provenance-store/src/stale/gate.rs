@@ -9,6 +9,7 @@ use provenance_core::coverage::{
 use std::collections::{BTreeMap, BTreeSet};
 
 mod source_refs;
+mod spans;
 mod typed_bindings;
 
 struct RevisionScan {
@@ -111,7 +112,7 @@ fn scan_revision(commit: &str, files: Vec<RevisionFile>) -> RevisionScan {
             original_file_path: None,
         })
         .collect();
-    let extents = site_spans(&files, &scans);
+    let extents = spans::site_spans(&files, &scans);
     let scanned_files = files
         .into_iter()
         .map(|file| ScannedFile {
@@ -132,108 +133,6 @@ fn scan_revision(commit: &str, files: Vec<RevisionFile>) -> RevisionScan {
         },
         spans: extents,
     }
-}
-
-fn site_spans(
-    files: &[RevisionFile],
-    scans: &[provenance_scanner::FileScan],
-) -> BTreeMap<(Utf8PathBuf, usize), usize> {
-    let contents = files
-        .iter()
-        .map(|file| {
-            (
-                file.path.as_path(),
-                file.content.lines().collect::<Vec<_>>(),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-    let mut extents = BTreeMap::new();
-    for scan in scans {
-        let lines = &contents[scan.file_path.as_path()];
-        for site in &scan.annotations {
-            let end = symbol_end(
-                lines,
-                site.line,
-                site.function_name.as_deref(),
-                scan.language,
-            );
-            extents.insert((site.file_path.clone(), site.line), end);
-        }
-        for site in &scan.bindings {
-            let end = symbol_end(lines, site.line, site.item_name.as_deref(), scan.language);
-            extents.insert((site.file_path.clone(), site.line), end);
-        }
-    }
-    extents
-}
-
-fn symbol_end(
-    lines: &[&str],
-    marker_line: usize,
-    symbol: Option<&str>,
-    language: provenance_scanner::Language,
-) -> usize {
-    let Some(symbol) = symbol else {
-        return marker_line;
-    };
-    let marker_index = marker_line.saturating_sub(1);
-    let declaration = lines
-        .iter()
-        .enumerate()
-        .skip(marker_index)
-        .take(8)
-        .find(|(_, line)| line.contains(symbol))
-        .map(|(index, _)| index);
-    let Some(declaration) = declaration else {
-        return marker_line;
-    };
-    if language == provenance_scanner::Language::Python {
-        return python_symbol_end(lines, marker_line, declaration);
-    }
-    brace_symbol_end(lines, marker_line, declaration)
-}
-
-fn brace_symbol_end(lines: &[&str], marker_line: usize, declaration: usize) -> usize {
-    let mut depth = 0usize;
-    let mut opened = false;
-    for (index, line) in lines.iter().enumerate().skip(declaration) {
-        for character in line.chars() {
-            match character {
-                '{' => {
-                    opened = true;
-                    depth += 1;
-                }
-                '}' if opened => depth = depth.saturating_sub(1),
-                _ => {}
-            }
-        }
-        if (opened && depth == 0) || (!opened && line.trim_end().ends_with(';')) {
-            return index + 1;
-        }
-    }
-    marker_line.max(declaration + 1)
-}
-
-fn python_symbol_end(lines: &[&str], marker_line: usize, declaration: usize) -> usize {
-    let indentation = lines[declaration]
-        .chars()
-        .take_while(|character| character.is_whitespace())
-        .count();
-    let mut end = declaration + 1;
-    for (index, line) in lines.iter().enumerate().skip(declaration + 1) {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let current = line
-            .chars()
-            .take_while(|character| character.is_whitespace())
-            .count();
-        if current <= indentation {
-            break;
-        }
-        end = index + 1;
-    }
-    marker_line.max(end)
 }
 
 fn marker_sites(
@@ -325,7 +224,17 @@ fn marker_site(
             }
         }
         AnchorState::Gone => EvidenceDiffState::Gone,
-        AnchorState::Unchanged | AnchorState::New => {
+        AnchorState::Unchanged => {
+            let base_end = base.spans.get(&(path.to_path_buf(), line)).copied();
+            if changed_range(changes, path, line, end_line.unwrap_or(line), true)
+                || changed_range(changes, path, line, base_end.unwrap_or(line), false)
+            {
+                EvidenceDiffState::Touched
+            } else {
+                EvidenceDiffState::Untouched
+            }
+        }
+        AnchorState::New => {
             if changed_range(changes, path, line, end_line.unwrap_or(line), current) {
                 EvidenceDiffState::Touched
             } else {

@@ -182,7 +182,7 @@ pub fn parse_annotations(comment_text: &str) -> ParseResult {
         }
         match key.as_str() {
             "rule" => annotations.push(Annotation {
-                rule: value.to_string(),
+                rule: value.split_whitespace().next().unwrap_or(value).to_string(),
                 name: shared.name.clone(),
                 description: shared.description.clone(),
                 tags: shared.tags.clone(),

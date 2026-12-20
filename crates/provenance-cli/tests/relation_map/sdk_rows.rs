@@ -88,7 +88,7 @@ pub fn sdk_rows() -> Vec<Row> {
                 pointer: "/reviews/0/requirement_id",
                 expect: json!("{spec_req}"),
             },
-            clear: Clear::Sdk("begin-verification", verification(), json!(null)),
+            clear: Clear::PassedVerification(verification(), json!(null)),
         },
         Row {
             number: 38,

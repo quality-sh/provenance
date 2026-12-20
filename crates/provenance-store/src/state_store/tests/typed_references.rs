@@ -259,6 +259,21 @@ fn a_refines_cycle_and_a_missing_resolution_are_refused() {
     assert!(error.contains("refines from"), "{error}");
     assert!(error.contains("returns to itself"), "{error}");
 
+    let source_cycle = spec_with_sources(
+        &json!([
+            {"key": "a", "name": "A", "kind": "policy", "supersedes": ["b"]},
+            {"key": "b", "name": "B", "kind": "policy", "supersedes": ["a"]},
+        ]),
+        &json!([]),
+        &json!([]),
+    );
+    let error = store
+        .apply_typed_spec(&scope, source_cycle)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("supersedes from"), "{error}");
+    assert!(error.contains("returns to itself"), "{error}");
+
     let missing = spec(
         &json!([requirement("pay", &json!({}))]),
         &json!([{"key": "expiry", "requirements": ["pay"], "statement": "Pay expires",

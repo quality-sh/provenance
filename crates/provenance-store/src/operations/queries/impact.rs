@@ -31,13 +31,22 @@ pub(super) async fn impact(
     let include_retired = request.include_retired;
     let snapshot = ctx.snapshot();
     let mut rules = BTreeSet::new();
-    if snapshot.table::<Rule>().live(&id, include_retired).await? {
-        rules.insert(id.as_str().to_string());
-    }
-    let mut frontier: Vec<(NodeType, StableId)> = kind_of(snapshot, &id, include_retired)
-        .await?
-        .map(|node_type| vec![(node_type, id)])
-        .unwrap_or_default();
+    let mut frontier: Vec<(NodeType, StableId)> = if let Some(node_type) = request.node_type {
+        let found =
+            nodes::counting(snapshot, &[(node_type, id.clone())], include_retired).await?;
+        if node_type == NodeType::Rule && !found.is_empty() {
+            rules.insert(id.as_str().to_string());
+        }
+        found
+    } else {
+        if snapshot.table::<Rule>().live(&id, include_retired).await? {
+            rules.insert(id.as_str().to_string());
+        }
+        kind_of(snapshot, &id, include_retired)
+            .await?
+            .map(|node_type| vec![(node_type, id)])
+            .unwrap_or_default()
+    };
     let mut seen: BTreeSet<Key> = frontier
         .iter()
         .map(|(node_type, id)| nodes::key(*node_type, id))

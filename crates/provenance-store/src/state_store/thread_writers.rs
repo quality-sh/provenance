@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use super::{serde_name, PostMessageInput, PostMessageResult, StateStore};
 use crate::shards;
 use provenance_core::{
@@ -71,19 +73,31 @@ impl StateStore {
             Ok(thread)
         })?;
 
+        let existing_messages = self.list_messages(&scope_id)?;
+        let existing_max_created_at = existing_messages
+            .iter()
+            .map(|message| message.created_at)
+            .max();
+        let existing_ids: BTreeSet<String> = existing_messages
+            .into_iter()
+            .map(|message| message.id.as_str().to_owned())
+            .collect();
+
         let messages_path = shards::messages_path(&self.layout, &scope_id);
         let message =
             self.mutate_jsonl_records(&messages_path, |messages: &mut Vec<Message>| {
                 let created_at = messages
                     .iter()
                     .map(|message| message.created_at)
+                    .chain(existing_max_created_at)
                     .max()
                     .unwrap_or(0)
-                    + 1;
+                    .saturating_add(1);
+                let id = next_message_id(&existing_ids, messages, created_at)?;
                 let message = Message {
                     schema_version: SUPPORTED_SCHEMA_VERSION,
                     scope_id: scope_id.clone(),
-                    id: StableId::new(format!("msg_{created_at:06}"))?,
+                    id,
                     thread_id: thread.id.clone(),
                     role,
                     body,
@@ -99,6 +113,27 @@ impl StateStore {
                 Ok(message)
             })?;
         Ok(PostMessageResult { thread, message })
+    }
+}
+
+fn next_message_id(
+    existing_ids: &BTreeSet<String>,
+    messages: &[Message],
+    created_at: i64,
+) -> anyhow::Result<StableId> {
+    let mut seq = created_at.max(1);
+    loop {
+        let candidate = format!("msg_{seq:06}");
+        if !existing_ids.contains(&candidate)
+            && !messages
+                .iter()
+                .any(|message| message.id.as_str() == candidate)
+        {
+            return StableId::new(candidate);
+        }
+        seq = seq
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("message id sequence overflow"))?;
     }
 }
 

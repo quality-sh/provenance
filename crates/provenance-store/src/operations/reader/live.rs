@@ -111,7 +111,12 @@ impl<'c> LiveHandle<'c> {
             return scans.into_iter().find(|scan| scan.file_path == path);
         }
         let language = path.extension().and_then(Language::from_extension)?;
-        let content = std::fs::read_to_string(&path).ok()?;
+        let canonical_repo = std::fs::canonicalize(self.context.repo()).ok()?;
+        let canonical_path = std::fs::canonicalize(&path).ok()?;
+        if !canonical_path.starts_with(&canonical_repo) {
+            return None;
+        }
+        let content = std::fs::read_to_string(&canonical_path).ok()?;
         Some(provenance_scanner::scan_file(&path, language, &content))
     }
 

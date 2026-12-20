@@ -91,13 +91,14 @@ pub(in crate::state_store::typed_specs) fn ensure_resolutions_exist(
     Ok(())
 }
 
-/// Refuses a `refines`, `depends_on`, or `supersedes` chain that returns to
-/// its start.
-pub(in crate::state_store::typed_specs) fn ensure_acyclic(
-    requirements: &[Requirement],
+/// Refuses any self-referencing relation chain (such as `refines`,
+/// `depends_on`, or `supersedes`) that returns to its start.
+pub(in crate::state_store::typed_specs) fn ensure_acyclic<T: RelationOwner>(
+    records: &[T],
 ) -> anyhow::Result<()> {
-    for name in ["refines", "depends_on", "supersedes"] {
-        for start in requirements {
+    for decl in T::relations().iter().filter(|decl| decl.target == T::OWNER) {
+        let name = decl.name;
+        for start in records {
             let mut stack: Vec<&StableId> = targets(start, name);
             let mut seen = Vec::new();
             while let Some(current) = stack.pop() {
@@ -110,7 +111,7 @@ pub(in crate::state_store::typed_specs) fn ensure_acyclic(
                     continue;
                 }
                 seen.push(current);
-                if let Some(next) = requirements.iter().find(|record| record.id() == current) {
+                if let Some(next) = records.iter().find(|record| record.id() == current) {
                     stack.extend(targets(next, name));
                 }
             }
@@ -119,7 +120,7 @@ pub(in crate::state_store::typed_specs) fn ensure_acyclic(
     Ok(())
 }
 
-fn targets<'a>(record: &'a Requirement, name: &str) -> Vec<&'a StableId> {
+fn targets<'a, T: RelationOwner>(record: &'a T, name: &str) -> Vec<&'a StableId> {
     record
         .references()
         .into_iter()

@@ -77,9 +77,9 @@ pub fn check(repo: &Utf8PathBuf, format: OutputFormat) -> anyhow::Result<()> {
 }
 
 pub async fn serve(repo: Utf8PathBuf, host: String, port: u16) -> anyhow::Result<()> {
-    let site = DocsSite::load(repo.as_std_path())?;
+    let site = std::sync::Arc::new(DocsSite::load(repo.as_std_path())?);
     site.ensure_links_valid()?;
-    let app = web::router(site);
+    let app = web::router(std::sync::Arc::clone(&site));
     let listener = tokio::net::TcpListener::bind((host.as_str(), port))
         .await
         .with_context(|| format!("failed to bind docs server to {host}:{port}"))?;
@@ -87,7 +87,10 @@ pub async fn serve(repo: Utf8PathBuf, host: String, port: u16) -> anyhow::Result
         "serving Provenance docs at http://{}",
         listener.local_addr()?
     );
-    axum::serve(listener, app).await?;
+    crate::http_date::serve_with_clock_guard(listener, app, move |path| {
+        web::static_response(&site, path)
+    })
+    .await?;
     Ok(())
 }
 

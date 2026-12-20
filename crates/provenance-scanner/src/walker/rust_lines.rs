@@ -6,7 +6,6 @@
 //! inside strings never bind.
 
 use super::Language;
-use crate::binding_lexer::rust_character_literal_end;
 use crate::parser::annotation_marker_positions;
 use crate::string_context::marker_is_inside_quoted_region;
 
@@ -68,14 +67,10 @@ fn advance_rust_state(line: &str, state: &mut RustLexicalState) {
                     *state = RustLexicalState::Quoted;
                     index += 1;
                 }
-                b'r' => {
-                    let hashes = bytes[index + 1..]
-                        .iter()
-                        .take_while(|byte| **byte == b'#')
-                        .count();
-                    if bytes.get(index + hashes + 1) == Some(&b'"') {
+                b'r' | b'b' | b'c' => {
+                    if let Some((hashes, opener_len)) = rust_raw_string_opener(bytes, index) {
                         *state = RustLexicalState::Raw(hashes);
-                        index += hashes + 2;
+                        index += opener_len;
                     } else {
                         index += 1;
                     }
@@ -121,4 +116,44 @@ fn advance_rust_state(line: &str, state: &mut RustLexicalState) {
             }
         }
     }
+}
+
+/// If `bytes[idx..]` opens a Rust raw string (`r"..."`, `r#"..."#`,
+/// `br#"..."#`, or `cr#"..."#`), returns `(hash_count, opener_len)`.
+fn rust_raw_string_opener(bytes: &[u8], idx: usize) -> Option<(usize, usize)> {
+    let at_identifier_start = !idx.checked_sub(1).is_some_and(|previous| {
+        bytes[previous].is_ascii_alphanumeric() || bytes[previous] == b'_'
+    });
+    if !at_identifier_start {
+        return None;
+    }
+    let prefix_len = if bytes.get(idx) == Some(&b'r') {
+        1
+    } else if matches!(bytes.get(idx), Some(b'b' | b'c')) && bytes.get(idx + 1) == Some(&b'r') {
+        2
+    } else {
+        return None;
+    };
+    let hashes = bytes[idx + prefix_len..]
+        .iter()
+        .take_while(|byte| **byte == b'#')
+        .count();
+    (bytes.get(idx + prefix_len + hashes) == Some(&b'"')).then_some((hashes, prefix_len + hashes + 1))
+}
+
+fn rust_character_literal_end(line: &str, index: usize) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let content_end = if bytes.get(index) == Some(&b'\\') {
+        match bytes.get(index + 1) {
+            Some(b'x') => index + 4,
+            Some(b'u') if bytes.get(index + 2) == Some(&b'{') => {
+                index + 3 + bytes[index + 3..].iter().position(|byte| *byte == b'}')? + 1
+            }
+            Some(_) => index + 2,
+            None => return None,
+        }
+    } else {
+        index + line.get(index..)?.chars().next()?.len_utf8()
+    };
+    (bytes.get(content_end) == Some(&b'\'')).then_some(content_end)
 }

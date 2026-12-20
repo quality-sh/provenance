@@ -16,7 +16,14 @@ pub struct LineSpan {
 
 impl LineSpan {
     pub const fn intersects(self, start: usize, end: usize) -> bool {
-        self.count > 0 && self.start <= end && start < self.start + self.count
+        if start > end {
+            return false;
+        }
+        if self.count == 0 {
+            return self.start >= start && self.start < end;
+        }
+        let span_end = self.start.saturating_add(self.count - 1);
+        self.start <= end && start <= span_end
     }
 }
 
@@ -209,5 +216,22 @@ mod tests {
             parse_hunk_span("+7", '+').unwrap(),
             LineSpan { start: 7, count: 1 }
         );
+    }
+
+    #[test]
+    fn intersects_handles_pure_deletions_and_usize_max_without_overflow() {
+        let pure_del = LineSpan { start: 2, count: 0 };
+        assert!(pure_del.intersects(1, 5));
+        assert!(pure_del.intersects(2, 5));
+        assert!(!pure_del.intersects(1, 2));
+        assert!(!pure_del.intersects(3, 5));
+
+        let near_max = LineSpan {
+            start: usize::MAX - 15,
+            count: 16,
+        };
+        assert!(near_max.intersects(0, usize::MAX - 15));
+        assert!(near_max.intersects(usize::MAX, usize::MAX));
+        assert!(!near_max.intersects(0, usize::MAX - 16));
     }
 }

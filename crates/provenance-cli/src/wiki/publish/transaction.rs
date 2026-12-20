@@ -4,14 +4,15 @@ use std::fs::File;
 
 mod cleanup;
 mod ownership;
+mod parent_walk;
 mod replacement;
 
-pub(super) use ownership::open_child_directory_no_follow;
 pub(super) use ownership::{acquire_lock, preflight};
+pub(super) use parent_walk::open_child_directory_no_follow;
 // Stage identity reads through a path on Windows only; the test helper uses
 // it on every platform.
 #[cfg(any(windows, test))]
-pub(super) use ownership::open_directory_no_follow;
+pub(super) use parent_walk::open_directory_no_follow;
 pub(super) use replacement::replace_output;
 #[cfg(test)]
 pub(super) use replacement::replace_output_with;
@@ -50,7 +51,7 @@ impl TransactionDirectory {
             .parent()
             .filter(|path| !path.as_str().is_empty())
             .unwrap_or_else(|| Utf8Path::new("."));
-        let parent = ownership::open_or_create_parent(parent_path, output)?;
+        let parent = parent_walk::open_or_create_parent(parent_path, output)?;
         let output_leaf = output
             .file_name()
             .expect("validated output leaf")
@@ -84,7 +85,7 @@ impl TransactionDirectory {
     }
 
     fn open_dir(&self, leaf: &str) -> std::io::Result<File> {
-        ownership::open_child_directory_no_follow(&self.parent, leaf)
+        parent_walk::open_child_directory_no_follow(&self.parent, leaf)
     }
 
     fn child_identity(&self, leaf: &str) -> std::io::Result<same_file::Handle> {
