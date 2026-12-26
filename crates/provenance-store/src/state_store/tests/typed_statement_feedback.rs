@@ -118,19 +118,99 @@ fn apply_returns_plan_diagnostics_before_any_state_edge_or_binding_write() {
     assert_eq!(canonical_state(&store), before);
 }
 
+#[test]
+#[verifies("rule_ste_typed_analysis_selection", examples)]
+#[verifies("rule_ste_typed_diagnostic_parity", examples)]
+#[verifies("rule_ste_typed_apply_atomic_rejection", examples)]
+fn plan_and_apply_report_invalid_descriptions_for_created_and_updated_declarations() {
+    let (_directory, store, scope) = initialized_store();
+    let created_bad = spec_with_descriptions(
+        "Clean requirement",
+        Some("Bad; requirement description"),
+        "Clean rule",
+        Some("Bad; rule description"),
+    );
+
+    let planned =
+        serde_json::to_value(store.plan_typed_spec(&scope, created_bad.clone()).unwrap()).unwrap();
+    assert_eq!(
+        planned["diagnostics"],
+        json!([
+            diagnostic_for_field(
+                ["feedback", "requirement", "sharing"].as_slice(),
+                "requirement",
+                "description",
+                3
+            ),
+            diagnostic_for_field(
+                ["feedback", "requirement", "sharing", "rule", "expiry"].as_slice(),
+                "rule",
+                "description",
+                3
+            ),
+        ])
+    );
+
+    let before = canonical_state(&store);
+    let apply_err = store.apply_typed_spec(&scope, created_bad).unwrap_err();
+    let typed = apply_err
+        .downcast_ref::<crate::state_store::TypedSpecWriteError>()
+        .expect("apply keeps typed STE100 diagnostics");
+    assert_eq!(
+        serde_json::to_value(&typed.diagnostics).unwrap(),
+        planned["diagnostics"]
+    );
+    assert_eq!(canonical_state(&store), before);
+
+    store
+        .apply_typed_spec(
+            &scope,
+            spec_with_descriptions("Clean requirement", None, "Clean rule", None),
+        )
+        .unwrap();
+    let updated_bad = spec_with_descriptions(
+        "Clean requirement",
+        Some("Changed; bad description"),
+        "Clean rule",
+        None,
+    );
+    let update_plan =
+        serde_json::to_value(store.plan_typed_spec(&scope, updated_bad.clone()).unwrap()).unwrap();
+    assert_eq!(
+        update_plan["diagnostics"],
+        json!([diagnostic_for_field(
+            ["feedback", "requirement", "sharing"].as_slice(),
+            "requirement",
+            "description",
+            7
+        )])
+    );
+    assert!(store.apply_typed_spec(&scope, updated_bad).is_err());
+}
+
 fn spec(requirement: &str, rule: &str, description: Option<&str>) -> TypedSpecInput {
+    spec_with_descriptions(requirement, description, rule, None)
+}
+
+fn spec_with_descriptions(
+    requirement: &str,
+    requirement_description: Option<&str>,
+    rule: &str,
+    rule_description: Option<&str>,
+) -> TypedSpecInput {
     serde_json::from_value(json!({
         "spec": "feedback",
         "declared_by": "spec://typescript/feedback",
         "requirements": [{
             "key": "sharing",
             "statement": requirement,
-            "description": description
+            "description": requirement_description
         }],
         "rules": [{
             "key": "expiry",
             "requirement": "sharing",
-            "statement": rule
+            "statement": rule,
+            "description": rule_description
         }]
     }))
     .unwrap()
@@ -161,10 +241,19 @@ fn spec_with_source_and_implementation(requirement: &str) -> TypedSpecInput {
 }
 
 fn diagnostic(address: &[&str], resource_kind: &str, start: usize) -> Value {
+    diagnostic_for_field(address, resource_kind, "statement", start)
+}
+
+fn diagnostic_for_field(
+    address: &[&str],
+    resource_kind: &str,
+    field: &str,
+    start: usize,
+) -> Value {
     json!({
         "address": address,
         "resource_kind": resource_kind,
-        "field": "statement",
+        "field": field,
         "standard": "ASD-STE100",
         "issue": 9,
         "rule": "8.1",

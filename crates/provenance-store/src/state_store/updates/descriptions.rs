@@ -19,6 +19,15 @@ impl StateStore {
                 required_text(statement)?;
                 super::super::statement_policy::ensure_statement_is_writable(held, statement)?;
             }
+            if !input
+                .clear_fields
+                .contains(&RequirementClearField::Description)
+            {
+                super::super::statement_policy::ensure_description_is_writable(
+                    held,
+                    input.description.as_deref(),
+                )?;
+            }
             // A Rule file or a review file that does not parse refuses the change before it
             // writes, with the file and the line of the fault.
             held.list_rules(&input.scope_id)?;

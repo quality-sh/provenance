@@ -185,3 +185,86 @@ fn scope_is_part_of_identity_and_diagnostic_order() {
         vec![("alpha", "req_same"), ("zeta", "req_same")]
     );
 }
+
+#[test]
+#[verifies("rule_ste_changed_statement_selection", examples)]
+fn description_additions_and_changes_report_description_field_and_rules() {
+    let long_sentence =
+        "The system stores one record for each event and then writes the full copy to the local archive folder before it sends the final status response back.";
+    let seven_sentences = "One. Two. Three. Four. Five. Six. Seven.";
+
+    let mut base_req = requirement("req_desc_changed", "Clean statement.");
+    base_req.description = Some("Clean description.".to_owned());
+    let mut changed_req = base_req.clone();
+    changed_req.description = Some(long_sentence.to_owned());
+
+    let mut added_req = requirement("req_both_bad", "Bad; statement.");
+    added_req.description = Some("Bad; description.".to_owned());
+
+    let mut added_rule = rule("rule_para_bad", "Clean rule.");
+    added_rule.description = Some(seven_sentences.to_owned());
+
+    let mut cleared_req = requirement("req_cleared", "Clean statement.");
+    cleared_req.description = None;
+    let mut base_cleared = cleared_req.clone();
+    base_cleared.description = Some("Old; invalid description.".to_owned());
+
+    let mut legacy_desc_req = requirement("req_legacy_desc", "Old statement.");
+    legacy_desc_req.description = Some("Legacy; invalid description.".to_owned());
+    let mut updated_stmt_only = legacy_desc_req.clone();
+    updated_stmt_only.statement = "Updated clean statement.".to_owned();
+
+    let diagnostics = analyze_changed_statements(
+        &[base_req, base_cleared, legacy_desc_req],
+        &[],
+        &[changed_req, added_req, cleared_req, updated_stmt_only],
+        &[added_rule],
+        None,
+    );
+
+    let summary = diagnostics
+        .iter()
+        .map(|item| (item.resource_kind, item.id.as_str(), item.field, item.rule))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        summary,
+        vec![
+            (
+                StatementRecordKind::Requirement,
+                "req_both_bad",
+                "statement",
+                RuleNumber::EightOne,
+            ),
+            (
+                StatementRecordKind::Requirement,
+                "req_both_bad",
+                "description",
+                RuleNumber::EightOne,
+            ),
+            (
+                StatementRecordKind::Requirement,
+                "req_desc_changed",
+                "description",
+                RuleNumber::SixThree,
+            ),
+            (
+                StatementRecordKind::Rule,
+                "rule_para_bad",
+                "description",
+                RuleNumber::SixSix,
+            ),
+        ]
+    );
+}
+
+#[test]
+#[verifies("rule_ste_changed_statement_selection", examples)]
+fn empty_or_whitespace_descriptions_produce_no_findings() {
+    let mut empty_req = requirement("req_empty_desc", "Clean statement.");
+    empty_req.description = Some(String::new());
+    let mut space_rule = rule("rule_space_desc", "Clean rule.");
+    space_rule.description = Some("   \n\t ".to_owned());
+
+    let diagnostics = analyze_changed_statements(&[], &[], &[empty_req], &[space_rule], None);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}

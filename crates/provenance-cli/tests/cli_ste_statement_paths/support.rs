@@ -98,11 +98,15 @@ pub fn write_json(path: &Path, value: &Value) {
 }
 
 pub fn diagnostic(kind: &str, id: &str, start: usize) -> Value {
+    diagnostic_for_field(kind, id, "statement", start)
+}
+
+pub fn diagnostic_for_field(kind: &str, id: &str, field: &str, start: usize) -> Value {
     json!({
         "resource_kind": kind,
         "scope_id": "default",
         "id": id,
-        "field": "statement",
+        "field": field,
         "standard": "ASD-STE100",
         "issue": 9,
         "analyzer_version": "0.5.0",

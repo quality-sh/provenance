@@ -137,3 +137,190 @@ fn rule_creation_rejects_a_deterministic_violation_without_writing_the_record() 
         .success()
         .stdout(predicates::str::contains("rule_rejected").not());
 }
+
+#[test]
+#[verifies("rule_ste_direct_statement_write_gate", examples)]
+fn requirement_and_rule_create_and_update_reject_invalid_descriptions_with_description_field() {
+    let repo = initialized_repo();
+    let root = repo.path().to_str().unwrap();
+
+    provenance()
+        .args([
+            "req_desc_bad",
+            "create",
+            "--type",
+            "requirement",
+            "--repo",
+            root,
+            "--scope",
+            "default",
+            "--statement",
+            "The system keeps the data.",
+            "--description",
+            "Stop; then continue.",
+        ])
+        .assert()
+        .failure()
+        .stderr(
+            contains(r#""kind":"statement_invalid""#)
+                .and(contains(r#""field":"description""#))
+                .and(contains(r#""rule":"8.1""#)),
+        );
+    assert!(!export(&repo).contains("req_desc_bad"));
+
+    provenance()
+        .args([
+            "req_valid",
+            "create",
+            "--type",
+            "requirement",
+            "--repo",
+            root,
+            "--scope",
+            "default",
+            "--statement",
+            "The system keeps the data.",
+            "--description",
+            "The system writes valid records.",
+        ])
+        .assert()
+        .success();
+
+    let get_output = provenance()
+        .args([
+            "req_valid",
+            "get",
+            "--repo",
+            root,
+            "--scope",
+            "default",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(get_output.status.success());
+    let req_json: serde_json::Value = serde_json::from_slice(&get_output.stdout).unwrap();
+    let etag = req_json["record"]["value"]["edit"]["etag"]
+        .as_str()
+        .or_else(|| req_json["edit"]["etag"].as_str())
+        .unwrap_or_else(|| panic!("expected edit.etag in get response: {req_json}"))
+        .to_owned();
+
+    let long_sentence =
+        "The system stores one record for each event and then writes the full copy to the local archive folder before it sends the final status response back.";
+    provenance()
+        .args([
+            "req_valid",
+            "update",
+            "--repo",
+            root,
+            "--scope",
+            "default",
+            "--if-match",
+            &etag,
+            "--description",
+            long_sentence,
+        ])
+        .assert()
+        .failure()
+        .stderr(
+            contains(r#""kind":"statement_invalid""#)
+                .and(contains(r#""field":"description""#))
+                .and(contains(r#""rule":"6.3""#)),
+        );
+
+    provenance()
+        .args([
+            "req_valid",
+            "update",
+            "--repo",
+            root,
+            "--scope",
+            "default",
+            "--if-match",
+            &etag,
+            "--description",
+            "The system keeps the updated records.",
+        ])
+        .assert()
+        .success();
+
+    provenance()
+        .args([
+            "rule_desc_bad",
+            "create",
+            "--type",
+            "rule",
+            "--repo",
+            root,
+            "--scope",
+            "default",
+            "--requirement-id",
+            "req_valid",
+            "--statement",
+            "The check runs before write.",
+            "--description",
+            "One. Two. Three. Four. Five. Six. Seven.",
+        ])
+        .assert()
+        .failure()
+        .stderr(
+            contains(r#""kind":"statement_invalid""#)
+                .and(contains(r#""field":"description""#))
+                .and(contains(r#""rule":"6.6""#)),
+        );
+
+    provenance()
+        .args([
+            "rule_valid",
+            "create",
+            "--type",
+            "rule",
+            "--repo",
+            root,
+            "--scope",
+            "default",
+            "--requirement-id",
+            "req_valid",
+            "--statement",
+            "The check runs before write.",
+            "--description",
+            "The check stops invalid text.",
+        ])
+        .assert()
+        .success();
+
+    provenance()
+        .args([
+            "rule_valid",
+            "update",
+            "--repo",
+            root,
+            "--scope",
+            "default",
+            "--description",
+            "Stop; do not write.",
+        ])
+        .assert()
+        .failure()
+        .stderr(
+            contains(r#""kind":"statement_invalid""#)
+                .and(contains(r#""field":"description""#))
+                .and(contains(r#""rule":"8.1""#)),
+        );
+
+    provenance()
+        .args([
+            "rule_valid",
+            "update",
+            "--repo",
+            root,
+            "--scope",
+            "default",
+            "--description",
+            "The updated check stops invalid text.",
+        ])
+        .assert()
+        .success();
+}
