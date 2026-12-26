@@ -140,7 +140,7 @@ fn rule_creation_rejects_a_deterministic_violation_without_writing_the_record() 
 
 #[test]
 #[verifies("rule_ste_direct_statement_write_gate", examples)]
-fn requirement_and_rule_create_and_update_reject_invalid_descriptions_with_description_field() {
+fn requirement_create_and_update_reject_invalid_descriptions_with_description_field() {
     let repo = initialized_repo();
     let root = repo.path().to_str().unwrap();
 
@@ -242,6 +242,29 @@ fn requirement_and_rule_create_and_update_reject_invalid_descriptions_with_descr
             &etag,
             "--description",
             "The system keeps the updated records.",
+        ])
+        .assert()
+        .success();
+}
+
+#[test]
+#[verifies("rule_ste_direct_statement_write_gate", examples)]
+fn rule_create_and_update_reject_invalid_descriptions_with_description_field() {
+    let repo = initialized_repo();
+    let root = repo.path().to_str().unwrap();
+
+    provenance()
+        .args([
+            "req_valid",
+            "create",
+            "--type",
+            "requirement",
+            "--repo",
+            root,
+            "--scope",
+            "default",
+            "--statement",
+            "The system keeps the data.",
         ])
         .assert()
         .success();
