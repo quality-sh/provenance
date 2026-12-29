@@ -1,4 +1,5 @@
 import { parseContract } from './syntax.mjs';
+import { checkTotality, symbolicChanges } from './solver.mjs';
 
 const operations = {
   '+': (a, b) => a + b, '-': (a, b) => a - b,
@@ -8,14 +9,14 @@ const operations = {
   '&&': (a, b) => a && b, '||': (a, b) => a || b,
 };
 
-function evaluate(expr, values) {
+export function evaluate(expr, values) {
   if (typeof expr === 'number') return expr;
   if (typeof expr === 'string') return values[expr];
   const [op, left, right] = expr;
   return operations[op](evaluate(left, values), evaluate(right, values));
 }
 
-function* comparisons(expr) {
+export function* comparisons(expr) {
   const [op, left, right] = expr;
   if (op === '&&' || op === '||') {
     yield* comparisons(left);
@@ -59,6 +60,7 @@ function* combinations(inputs, index = 0, values = {}) {
 export function parse(text) {
   const spec = parseContract(text);
   const { inputs, output, result, expression } = spec;
+  spec.count = inputs.reduce((total, { lo, hi }) => total * BigInt(hi - lo + 1), 1n);
   const tests = [...comparisons(expression)];
   if (!result && inputs.length === 1 && tests.every(([, a, b]) =>
     a === inputs[0].name && typeof b === 'number')) {
@@ -68,8 +70,10 @@ export function parse(text) {
     return { ...spec, bands };
   }
 
-  const count = inputs.reduce((total, { lo, hi }) => total * (hi - lo + 1), 1);
-  if (count > 10000) throw Error('More than 10000 input combinations. Reduce the input ranges.');
+  if (spec.count > 10000n) {
+    if (result) checkTotality(spec);
+    return { ...spec, symbolic: true };
+  }
   const bounds = tests.filter(([, left]) => left === output).map(test => test[2]);
   function allowedAt(values) {
     if (!result) return evaluate(expression, values);
@@ -81,7 +85,7 @@ export function parse(text) {
   }
   if (inputs.length === 1) {
     const [input] = inputs;
-    const points = Array.from({ length: count }, (_, i) => input.lo + i);
+    const points = Array.from({ length: Number(spec.count) }, (_, i) => input.lo + i);
     return { ...spec, bands: partition(input, points, x => allowedAt({ [input.name]: x })) };
   }
   const rows = new Map();
@@ -89,7 +93,13 @@ export function parse(text) {
   return { ...spec, rows };
 }
 
-export function plan({ name, inputs, output, rows, bands }) {
+export function plan({ name, inputs, output, rows, bands, symbolic, count, result }) {
+  if (symbolic || rows?.size > 32 || bands?.length > 32) {
+    const method = symbolic ? 'Z3' : 'Enumeration';
+    return `${name}: ${count} input combinations\n` + (result
+      ? `${method}: at least one permitted ${output} for every input combination`
+      : `Boolean expression: one ${output} for every input combination`);
+  }
   if (rows) {
     return [
       `${name}: ${rows.size} input combinations`,
@@ -113,7 +123,9 @@ export function diff(before, after) {
   function record(key, old = 'outside', next = 'outside') {
     if (old !== next) changes.push(`${name}: ${key}: ${output} ${old} -> ${next}`);
   }
-  if (inputs.length === 1) {
+  if (before.symbolic || after.symbolic) {
+    changes.push(...symbolicChanges(before, after));
+  } else if (inputs.length === 1) {
     const a = before.bands;
     const b = after.bands;
     const cuts = new Set([...a, ...b].flatMap(({ lo, hi }) => [lo, hi + 1]));

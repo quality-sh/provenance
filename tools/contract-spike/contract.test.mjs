@@ -40,12 +40,11 @@ test('plan shows the complete partition, including both ends of a signed range',
     input offset: -10..=10
     expect valid = offset >= -2 && offset < 3
   }`);
-  assert.equal(run(process.execPath, [cli, 'plan', 'window.contract']),
+  assert.equal(run(process.execPath, [cli, 'plan', 'window.contract']).split('\n\n')[0],
     `window: 21 inputs
 offset -10..=-3: valid false
 offset -2..=2: valid true
-offset 3..=10: valid false
-`);
+offset 3..=10: valid false`);
 });
 
 test('a threshold change affects exactly two inputs; equivalent predicates have no delta', t => {
@@ -219,4 +218,113 @@ test('Z3 cannot accept a fractional balance as an integer result', t => {
   write('check.smt2', compile('z3'));
   write('bank.smt2', '(define-fun withdraw ((b Int) (r Int)) Real (ite (> b 0) (- b 0.5) 0.0))');
   assert.match(run('z3', ['check.smt2'], 1), /sort mismatch|invalid function definition/i);
+});
+
+const large = withdrawal.replaceAll('..=4', '..=1000000');
+
+test('auto selects exhaustion at the budget and explains the loss of coverage above it', t => {
+  const { run, write } = project(t);
+  const plan = (...options) => run(process.execPath, [cli, 'plan', 'old.contract', ...options]);
+  assert.match(plan('--budget', '169'), /exhaustion.*169/);
+  assert.match(plan('--time-ms', '10', '--case-us', '100'), /property.*100.*169/);
+  write('new.contract', overtime.replace('168', '169'));
+  const change = run(process.execPath, [cli, 'diff', 'old.contract', 'new.contract', '--budget', '169']);
+  assert.match(change, /outside -> true/);
+  assert.match(change, /exhaustion -> property.*coverage/i);
+  const error = run(process.execPath, [cli, 'compile', 'new.contract', '--target', 'node-test',
+    '--bind', 'payroll:qualifies', '--mode', 'exhaustion', '--budget', '169'], 1);
+  assert.match(error, /170.*169/);
+});
+
+test('boundary examples include both sides of the interior threshold', t => {
+  const { run, write } = project(t);
+  const testFile = run(process.execPath, [cli, 'compile', 'old.contract', '--target', 'node-test',
+    '--bind', 'payroll:qualifies', '--mode', 'examples']);
+  write('check.test.mjs', testFile);
+  write('payroll.mjs', `
+    import assert from 'node:assert/strict';
+    const seen = [];
+    export function qualifies(h) { seen.push(h); return h > 38; }
+    process.on('exit', () => {
+      for (const x of [0, 37, 38, 39, 168]) assert.ok(seen.includes(x));
+      assert.ok(seen.length < 169);
+    });`);
+  run(process.execPath, ['--test', 'check.test.mjs']);
+});
+
+test('boundary cases also straddle a threshold on a sum of two inputs', t => {
+  const { run, write } = project(t, `contract shipping {
+    input items: 5..=100
+    input fee: 10..=20
+    expect free = items + fee >= 50
+  }`);
+  write('check.test.mjs', run(process.execPath, [cli, 'compile', 'old.contract',
+    '--target', 'node-test', '--bind', 'shop:free', '--mode', 'examples']));
+  write('shop.mjs', `
+    import assert from 'node:assert/strict';
+    const totals = new Set();
+    export function free(x, y) { totals.add(x + y); return x + y >= 50; }
+    process.on('exit', () => {
+      for (const amount of [49, 50, 51]) assert.ok(totals.has(amount));
+    });`);
+  run(process.execPath, ['--test', 'check.test.mjs']);
+});
+
+test('a full pair of signed 32-bit ranges keeps its exact cardinality and can be reseeded', t => {
+  const { run } = project(t, `contract order {
+    input a: -2147483648..=2147483647
+    input b: -2147483648..=2147483647
+    expect less = a < b
+  }`);
+  assert.match(run(process.execPath, [cli, 'plan', 'old.contract']), /18446744073709551616 input combinations/);
+  const checks = seed => run(process.execPath, [cli, 'compile', 'old.contract', '--seed', seed,
+    '--target', 'node-test', '--bind', 'order:less']).split('\n').slice(1);
+  assert.notDeepEqual(checks('1'), checks('2'));
+  assert.match(run(process.execPath, [cli, 'plan', 'old.contract', '--seed', '4294967297'], 1), /seed/);
+});
+
+test('a trillion input pairs get a symbolic consistency check and an exact change witness', t => {
+  const { run, diff, write } = project(t, large);
+  const plan = run(process.execPath, [cli, 'plan', 'old.contract']);
+  assert.match(plan, /1000001000000 input combinations/);
+  assert.match(plan, /Z3.*every input/);
+  assert.match(plan, /property.*256/);
+  assert.match(plan, /boundary.*seed/);
+  assert.equal(diff(large.replace('remaining <= balance', 'remaining <= balance + 0')),
+    'withdrawal: no change\n');
+  const change = diff(large.replace('}', 'ensure remaining != 0 || balance != 1000000\n}'));
+  assert.match(change, /removed.*balance=1000000, request=1000000.*remaining=0/);
+  write('bad.contract', large.replace('}', 'ensure balance != 543210\n}'));
+  assert.match(run(process.execPath, [cli, 'plan', 'bad.contract'], 1), /No permitted remaining.*balance=543210/);
+});
+
+test('all native targets use the bounded plan and catch a bug at equal amounts', t => {
+  const { run, compile, write } = project(t, large, 'bank:withdraw');
+  const source = compile('node-test');
+  assert.equal(source, compile('node-test'));
+  write('check.test.mjs', source);
+  write('bank.mjs', `
+    import assert from 'node:assert/strict';
+    const seen = new Set();
+    export function withdraw(b, r) {
+      seen.add(b + ':' + r);
+      assert.ok(seen.size <= 256);
+      return Math.max(0, b - r);
+    }
+    process.on('exit', () => assert.equal(seen.size, 256));`);
+  run(process.execPath, ['--test', 'check.test.mjs']);
+  write('bank.mjs', 'export const withdraw = (b, r) => b === r ? b : Math.max(b - r, 0);');
+  const fn = 'pub fn withdraw(b: i32, r: i32) -> i32 { if b == r { b } else if b > r { b - r } else { 0 } }';
+  write('bank.rs', fn);
+  write('check.rs', compile('rust-test'));
+  run('rustc', ['--test', 'check.rs', '-o', 'check']);
+  write('package.blood', 'Package { name: "bank" }');
+  write('lib.blood', `namespace bank\n${fn}`);
+  write('contract_tests.blood', compile('blood-test'));
+  const results = [
+    run(process.execPath, ['--test', 'check.test.mjs'], 1),
+    run('./check', [], 101),
+    run('blood', ['test', '--engine', 'vm'], 1),
+  ];
+  for (const result of results) assert.match(result, /balance=(\d+), request=\1:/);
 });

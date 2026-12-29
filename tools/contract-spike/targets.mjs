@@ -1,6 +1,6 @@
 const smtOperators = { '==': '=', '!=': 'distinct', '&&': 'and', '||': 'or' };
 
-function render(expr, names, target) {
+export function render(expr, names, target) {
   if (typeof expr === 'number') {
     if (target === 'z3' && expr < 0) return `(- ${-expr})`;
     if (target === 'rust-test') return `${expr}i64`;
@@ -15,7 +15,7 @@ function render(expr, names, target) {
   return `(${a} ${op} ${b})`;
 }
 
-function conditions({ output, result, expression }) {
+export function conditions({ output, result, expression }) {
   if (!result) return [['==', output, expression]];
   // Result bounds are obligations, never assumptions on the subject.
   const inRange = ['&&', ['>=', output, result.lo], ['<=', output, result.hi]];
@@ -77,7 +77,7 @@ assert.equal(actual, expected, \`${point}: expected ${output}=\${expected}, got 
   return lines.join('\n');
 }
 
-function testSource(spec, module, symbol, target) {
+function testSource(spec, module, symbol, target, cases) {
   const { inputs, name, output, result } = spec;
   const node = target === 'node-test';
   const rust = target === 'rust-test';
@@ -88,7 +88,26 @@ function testSource(spec, module, symbol, target) {
     : rust ? `let actual: ${type} = subject::${symbol}${call};`
     : `let actual: ${type} = ${module}.${symbol}${call}`;
   let body = `${invoke}\n${assertions(spec, target, args)}`;
-  for (let i = inputs.length - 1; i >= 0; i--) {
+  if (cases) {
+    if (!node && !rust) {
+      const helper = `check_${name}_case`;
+      const params = args.map(x => `${x}: i32`).join(', ');
+      return `namespace ${module}
+
+priv fn ${helper}(${params}) needs { std.test.Asserts } {
+${indent(body)}
+}
+
+test "contract ${name}" {
+${cases.map(row => `    ${helper}(${row.join(', ')})`).join('\n')}
+}`;
+    }
+    const data = cases.map(row => `    [${row.join(', ')}],`).join('\n');
+    const pattern = `[${args.join(', ')}]`;
+    const head = node ? `for (const ${pattern} of` : `for ${pattern} in`;
+    body = `${head} [\n${data}\n]${node ? ')' : ''} {\n${indent(body)}\n}`;
+  }
+  for (let i = inputs.length - 1; !cases && i >= 0; i--) {
     const { lo, hi } = inputs[i];
     const x = args[i];
     if (node) body = `for (let ${x} = ${lo}; ${x} <= ${hi}; ${x}++) {\n${indent(body)}\n}`;
@@ -120,14 +139,17 @@ ${indent(body)}
 }`;
 }
 
-export function compile(contract, target, binding) {
+export function compile(contract, target, binding, selection) {
   if (!/^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$/.test(binding)) {
     throw Error('Use --bind module:function with lower-case names');
   }
   const [module, symbol] = binding.split(':');
   if (target === 'z3') return z3(contract, module, symbol);
   if (['node-test', 'rust-test', 'blood-test'].includes(target)) {
-    return testSource(contract, module, symbol, target);
+    const { method, calls, seed, cases } = selection;
+    const note = method === 'property' ? `; seed ${seed}` : '';
+    return `// ${method}: ${calls} of ${contract.count} inputs${note}\n` +
+      testSource(contract, module, symbol, target, cases);
   }
   throw Error('Select --target node-test, rust-test, blood-test or z3');
 }

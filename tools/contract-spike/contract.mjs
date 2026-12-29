@@ -2,10 +2,15 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { diff, parse, plan } from './domain.mjs';
 import { compile } from './targets.mjs';
+import { coverageChange, explain, policy, select } from './planner.mjs';
 
 const usage = `node contract.mjs plan FILE
 node contract.mjs diff BEFORE AFTER
-node contract.mjs compile FILE --target node-test|rust-test|blood-test|z3 --bind module:function`;
+node contract.mjs compile FILE --target node-test|rust-test|blood-test|z3 --bind module:function
+
+Native verification options for plan, diff and compile:
+  --mode auto|exhaustion|examples|property  --budget CALLS (default 256)
+  --time-ms MILLISECONDS --case-us MICROSECONDS  --seed INTEGER (default 1)`;
 
 function load(path) {
   try {
@@ -18,16 +23,31 @@ function load(path) {
 function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { target: { type: 'string' }, bind: { type: 'string' }, help: { type: 'boolean' } },
+    options: {
+      target: { type: 'string' }, bind: { type: 'string' }, help: { type: 'boolean' },
+      mode: { type: 'string' }, seed: { type: 'string' }, budget: { type: 'string' },
+      'time-ms': { type: 'string' }, 'case-us': { type: 'string' },
+    },
   });
   const [command, file, other] = positionals;
   if (values.help) return usage;
-  if (command === 'compile' && positionals.length === 2) {
-    return compile(load(file), values.target, values.bind);
+  const { target, bind, ...options } = values;
+  if (command === 'compile' && positionals.length === 2 && target && bind) {
+    if (target === 'z3' && Object.keys(options).length) throw Error('Native test options do not apply to Z3');
+    const spec = load(file);
+    return compile(spec, target, bind, target === 'z3' ? null : select(spec, policy(options)));
   }
-  if (Object.keys(values).length) throw Error(usage);
-  if (command === 'plan' && positionals.length === 2) return plan(load(file));
-  if (command === 'diff' && positionals.length === 3) return diff(load(file), load(other));
+  if (target || bind) throw Error(usage);
+  const settings = policy(options);
+  if (command === 'plan' && positionals.length === 2) {
+    const spec = load(file);
+    return `${plan(spec)}\n\n${explain(spec, select(spec, settings))}`;
+  }
+  if (command === 'diff' && positionals.length === 3) {
+    const before = load(file);
+    const after = load(other);
+    return diff(before, after) + coverageChange(before, after, settings);
+  }
   throw Error(usage);
 }
 

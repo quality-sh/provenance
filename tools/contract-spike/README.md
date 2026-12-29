@@ -20,6 +20,73 @@ node --test overtime.test.mjs
 The first difference is `hours=38: expected eligible=false, got true`.
 The compiler reads only the contract. The test runner loads the subject.
 
+## Plan the verification
+
+`plan` selects the native checks before you bind a function. `compile`
+uses the same selection. Supply the same options to both commands.
+
+```sh
+node contract.mjs plan overtime.contract
+node contract.mjs plan overtime.contract --time-ms 10 --case-us 100
+node contract.mjs compile overtime.contract --target node-test --bind payroll:qualifies \
+  --time-ms 10 --case-us 100 > overtime.test.mjs
+```
+
+The default limit is 256 calls. The first plan selects all 169 inputs.
+At 100 microseconds per call, the second plan allows only 100 calls.
+The time estimate limits the number of calls. It does not stop a running test.
+
+| Option | Effect |
+| --- | --- |
+| `--budget N` | Limit the number of calls to the subject. If you also give a time estimate, the lower limit applies. |
+| `--mode auto` | Select `exhaustion` if all inputs fit. Otherwise select `property`. |
+| `--mode exhaustion` | Require all inputs. Refuse to generate a smaller test if they exceed the budget. |
+| `--mode examples` | Select distinct boundary cases up to the limit. |
+| `--mode property` | Start with boundary cases. Add distinct generated inputs to check the same predicate. |
+| `--seed N` | Select a repeatable sample. Use a positive 32-bit integer. The default is 1. |
+
+Boundary cases include endpoints and neighbours of comparison thresholds.
+For sums and differences the planner varies one input at a time with
+the others at their endpoints. It also tries equal and adjacent values
+in overlapping input ranges. These examples need not cover every branch.
+
+Node, Rust and Blood use the same inputs in the same order. The compiler
+puts the sample in the generated test. Change the seed and compile again
+for a different sample. There is no runtime shrinking. Sample plans have
+a limit of 10,000 stored cases. The plan reports the actual number selected.
+Only a test run can tell you how many calls completed.
+
+## Try a trillion input pairs
+
+Put `z3` on `PATH` for this example. The compiler uses Z3 to check the
+contract before it generates a native test. This does not require a model
+of the function.
+
+```sh
+sed 's/\.\.=4/..=1000000/g' withdrawal.contract > next.contract
+node contract.mjs plan next.contract
+node contract.mjs diff withdrawal.contract next.contract
+node contract.mjs compile next.contract --target node-test --bind bank:withdraw > withdrawal.test.mjs
+node --test withdrawal.test.mjs
+```
+
+The result separates a fact about the contract from a plan for the code:
+
+```text
+withdrawal: 1000001000000 input combinations
+Z3: at least one permitted remaining for every input combination
+
+Native checks: property, 256 of 1000001000000 inputs
+Selection: above budget (case limit 256)
+14 boundary cases, 242 generated cases (seed 1)
+Partial coverage. Untested inputs remain.
+```
+
+`diff` reports the larger input ranges and the loss of full input coverage.
+For a symbolic comparison, it looks for one removed outcome and one added
+outcome on the common input domain. Each witness includes the inputs and
+the result. A witness is an example, not a list of all changes.
+
 ## Specify more than one permitted result
 
 [withdrawal.contract](withdrawal.contract) permits a partial payment.
@@ -80,8 +147,9 @@ names that are valid in the target language.
 | `blood-test` | A Blood package has `fn qualifies(h: i32) -> bool` in `namespace payroll` | Save as `contract_tests.blood`. Run `blood test --engine vm`. |
 | `z3` | `payroll.smt2` defines `qualifies` from `Int` to `Bool` | `z3 -model check.smt2` |
 
-The first three targets try every input until a check fails. Use a small
-range for these tests. The Z3 query asks for an input where the model
+The first three targets try the planned inputs until a check fails.
+The separate `z3` target takes no native test options.
+The Z3 query asks for an input where the model
 and the contract disagree. Supply a function definition without other
 assertions, for example `(define-fun qualifies ((h Int)) Bool (>= h 39))`.
 `sat` gives a counterexample. `unsat` excludes a counterexample for that
@@ -104,12 +172,14 @@ The check uses wider arithmetic for sums and differences. An integer
 result can occur alone on the left of a comparison. Join comparisons
 with `&&` or `||`. `&&` takes precedence.
 
-The compiler checks up to 10,000 input combinations. For each combination
-it divides the result range at the comparison thresholds. It can thus
-find gaps without trying every possible result. A Boolean contract that
-compares one input directly with constants has no input limit because
-the compiler can divide the input range at those thresholds instead.
-The generated tests still call the subject for each input.
+For up to 10,000 input combinations the compiler can divide the result
+range at the comparison thresholds for each combination. For larger
+integer relations it asks Z3 if an input exists with no permitted result.
+Boolean expressions always give a result. For direct comparisons of one
+input with constants, the compiler can compare ranges at any size.
+Other large comparisons use Z3. If Z3 is missing, times out or returns
+`unknown`, the operation that needs it fails. A native test budget does
+not limit these contract checks.
 
 The contract name identifies the behaviour. Links to Rules, Requirements
 and Sources belong in the graph. The experiment does not write graph records.
