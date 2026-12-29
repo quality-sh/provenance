@@ -1,7 +1,12 @@
+import "money.types"
+
+type Balance extends Money { maximum 4 }
+type Request extends PositiveMoney { maximum 4 }
+
 contract withdrawal {
-  input balance: 0..=4
-  input request: 1..=4
-  result remaining: 0..=4
+  input balance: Balance
+  input request: Request
+  result remaining: Balance
 
   ensure remaining <= balance
   ensure remaining >= balance - request

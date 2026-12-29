@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { diff, parse, plan } from './domain.mjs';
 import { compile } from './targets.mjs';
 import { coverageChange, explain, policy, select } from './planner.mjs';
 import { stateInput } from './sequences.mjs';
+import { describeTypes } from './types.mjs';
 
 const usage = `node contract.mjs plan FILE
 node contract.mjs diff BEFORE AFTER
@@ -20,7 +22,7 @@ Command sequences for plan and compile:
 
 function load(path) {
   try {
-    return parse(readFileSync(path, 'utf8'));
+    return parse(readFileSync(path, 'utf8'), file => readFileSync(join(dirname(path), file), 'utf8'));
   } catch (error) {
     throw Error(`${path}: ${error.message}`);
   }
@@ -59,9 +61,9 @@ function main() {
   if (command === 'plan' && positionals.length === 2) {
     const spec = load(file);
     const selection = select(spec, settings);
-    if (selection.sequence) return explain(spec, selection);
-    const summary = selection.tests ? `${spec.name}: ${spec.count} input combinations` : plan(spec);
-    return `${summary}\n\n${explain(spec, selection)}`;
+    const summary = selection.sequence ? '' : selection.tests ? `${spec.name}: ${spec.count} input combinations` : plan(spec);
+    const types = describeTypes(spec).join('\n');
+    return [summary, types, explain(spec, selection)].filter(Boolean).join('\n\n');
   }
   if (command === 'diff' && positionals.length === 3) {
     if (settings.start) throw Error('diff compares single calls. Use plan to compare sequences.');

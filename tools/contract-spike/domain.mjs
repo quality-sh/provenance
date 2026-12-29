@@ -1,5 +1,6 @@
 import { parseContract } from './syntax.mjs';
 import { checkTotality, symbolicChanges } from './solver.mjs';
+import { sameUnit } from './types.mjs';
 
 const operations = {
   '+': (a, b) => a + b, '-': (a, b) => a - b,
@@ -67,8 +68,8 @@ export function allowedAt({ expression, result, output }, values) {
   return allowed.map(({ lo, hi }) => range(lo, hi)).join(' or ');
 }
 
-export function parse(text) {
-  const spec = parseContract(text);
+export function parse(text, readTypes) {
+  const spec = parseContract(text, readTypes);
   const { inputs, result, expression } = spec;
   spec.count = inputs.reduce((total, { lo, hi }) => total * BigInt(hi - lo + 1), 1n);
   const tests = [...comparisons(expression)];
@@ -120,6 +121,8 @@ export function diff(before, after) {
       inputs.length !== after.inputs.length || inputs.some((x, i) => x.name !== after.inputs[i].name)) {
     throw Error('Compare the same contract, inputs and result');
   }
+  inputs.forEach((x, i) => sameUnit(x.name, x.unit, after.inputs[i].unit));
+  if (before.result) sameUnit(output, before.result.unit, after.result.unit);
   const changes = [];
   function record(key, old = 'outside', next = 'outside') {
     if (old !== next) changes.push(`${name}: ${key}: ${output} ${old} -> ${next}`);

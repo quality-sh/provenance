@@ -1,6 +1,7 @@
-// A leaf is an integer or a declared name. A branch is [operator, left, right].
-export function parseContract(text) {
-  const tokens = text.match(/[a-zA-Z_]\w*|\d+|\.\.=|[<>!=]=|&&|\|\||\S/g) ?? [];
+import { checkUnits, declarations, lookup } from './types.mjs';
+
+function cursor(text) {
+  const tokens = text.match(/"[^"\n]*"|[a-zA-Z_]\w*|\d+|\.\.=|[<>!=]=|&&|\|\||\S/g) ?? [];
   let at = 0;
   function take(pattern, label = pattern) {
     const word = tokens[at++];
@@ -15,17 +16,37 @@ export function parseContract(text) {
     return true;
   }
   const identifier = () => take(/^[a-z][a-z0-9_]*$/, 'a name');
-  function integer() {
+  function number() {
     const sign = accept('-') ? -1 : 1;
     const n = sign * Number(take(/^\d+$/, 'an integer'));
     if (n < -2147483648 || n > 2147483647) throw Error('Integer outside the signed 32-bit range');
     return n;
   }
+  return { take, accept, identifier, number, peek: () => tokens[at] };
+}
+
+// A leaf is an integer or a declared name. A branch is [operator, left, right].
+export function parseContract(text, readTypes) {
+  const source = cursor(text);
+  const { take, accept, identifier, number, peek } = source;
+  const types = new Map();
+  while (accept('import')) {
+    const file = take(/^"[a-zA-Z0-9_-]+\.types"$/, 'a quoted .types file name').slice(1, -1);
+    try {
+      const library = cursor(readTypes(file));
+      declarations(library, types);
+      if (library.peek()) throw Error(`Expected a type declaration, got ${library.peek()}`);
+    } catch (error) {
+      throw Error(`${file}: ${error.message}`);
+    }
+  }
+  declarations(source, types);
   function range() {
     take(':');
-    const lo = integer();
+    if (/^[A-Z]/.test(peek())) return lookup(types, take(/^[A-Z]/));
+    const lo = number();
     take('..=');
-    const hi = integer();
+    const hi = number();
     if (lo > hi) throw Error('The domain is empty');
     return { lo, hi };
   }
@@ -48,13 +69,13 @@ export function parseContract(text) {
   if (names.has(output)) throw Error('Input and result must have different names');
 
   function atom() {
-    if (names.has(tokens[at])) return tokens[at++];
-    if (/^[a-z]/.test(tokens[at] ?? '')) throw Error(`Unknown input: ${tokens[at]}`);
-    return integer();
+    if (names.has(peek())) return identifier();
+    if (/^[a-z]/.test(peek() ?? '')) throw Error(`Unknown input: ${peek()}`);
+    return number();
   }
   function term() {
     const left = atom();
-    if (tokens[at] === '+' || tokens[at] === '-') return [tokens[at++], left, atom()];
+    if (peek() === '+' || peek() === '-') return [take(/^[+-]$/), left, atom()];
     return left;
   }
   function comparison() {
@@ -81,6 +102,8 @@ export function parseContract(text) {
   while (relational && accept('ensure')) clauses.push(predicate());
   const expression = clauses.reduce((a, b) => ['&&', a, b]);
   take('}');
-  if (at !== tokens.length) throw Error(`Unexpected token: ${tokens[at]}`);
-  return { name, inputs, output, result, expression, clauses };
+  if (peek()) throw Error(`Unexpected token: ${peek()}`);
+  const spec = { name, inputs, output, result, expression, clauses };
+  checkUnits(spec);
+  return spec;
 }

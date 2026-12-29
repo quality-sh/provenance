@@ -1,0 +1,7 @@
+import "money.types"
+
+contract affordable {
+  input balance: Money
+  input price: PositiveMoney
+  expect affordable = price <= balance
+}

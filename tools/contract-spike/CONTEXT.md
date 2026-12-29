@@ -5,6 +5,17 @@
 A named description of the permitted inputs and the expected result for each
 input. A contract can exist before a link to a Rule or an implementation.
 
+## Domain type
+
+A named set of values with a representation, bounds and an optional
+unit. A refinement can narrow the bounds. It keeps the representation
+and the unit of its parent.
+
+## Unit
+
+The measure of a value, for example cents or seconds. Two values can
+have the same representation and different units.
+
 ## Target
 
 The language and verification framework that receive a check for a contract.

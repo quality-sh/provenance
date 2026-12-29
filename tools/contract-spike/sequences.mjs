@@ -1,6 +1,7 @@
 import { label } from './domain.mjs';
 import { allows, domain, solve, symbols } from './solver.mjs';
 import { render } from './targets.mjs';
+import { sameUnit } from './types.mjs';
 
 export function stateInput(spec, start) {
   const match = /^([a-z][a-z0-9_]*)=(-?\d+)$/.exec(start);
@@ -9,6 +10,7 @@ export function stateInput(spec, start) {
   const state = spec.inputs.find(x => x.name === name);
   if (!state) throw Error(`Unknown state input: ${name}`);
   if (!spec.result) throw Error('A sequence requires an integer result');
+  sameUnit(`${spec.output} becomes ${name}`, spec.result.unit, state.unit);
   if (+value < state.lo || +value > state.hi) {
     throw Error(`${start} is outside ${state.lo}..=${state.hi}`);
   }

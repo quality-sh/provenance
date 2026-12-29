@@ -20,6 +20,50 @@ node --test overtime.test.mjs
 The first difference is `hours=38: expected eligible=false, got true`.
 The compiler reads only the contract. The test runner loads the subject.
 
+## Share domain types
+
+[money.types](money.types) defines `Money` as a nonnegative integer in
+cents. `PositiveMoney` inherits that unit and raises the minimum to 1.
+[affordable.contract](affordable.contract) uses both types:
+
+```text
+import "money.types"
+
+contract affordable {
+  input balance: Money
+  input price: PositiveMoney
+  expect affordable = price <= balance
+}
+```
+
+Run `node contract.mjs plan affordable.contract` to see the inherited
+bounds. With Z3 on `PATH`, add `--mode scenarios`. The compiler selects
+a price of 1 cent and balances of 0 and 1 cent.
+
+[withdrawal.contract](withdrawal.contract) uses the same types. It adds
+local limits for the small example:
+
+```text
+type Balance extends Money { maximum 4 }
+type Request extends PositiveMoney { maximum 4 }
+```
+
+Declare types before use. Put imports first. An import names a `.types`
+file in the contract directory. The file can contain only type declarations.
+Each base type needs `representation integer`. The optional `minimum` and
+`maximum` default to the signed 32-bit limits. A refinement can only narrow
+the bounds. It keeps its parent's unit.
+
+Addition, subtraction and comparisons require matching units. A literal
+takes its unit from the other operand. An input with a plain range has no
+unit. The compiler rejects a sum of cents and seconds, and a `diff` between
+prices in cents and dollars. It does not convert units.
+
+The bounds apply to inputs and results. For example, `balance - request`
+can be negative even though a returned `Balance` cannot. The native tests
+use ordinary integers and check the returned value. They cannot detect a
+subject that interprets an integer in another unit.
+
 ## Plan the verification
 
 `plan` selects the native checks before you bind a function. `compile`
@@ -108,6 +152,10 @@ node contract.mjs plan withdrawal.contract --start balance=2 --steps 3 --mode sc
 ```
 
 ```text
+balance: Balance (0..=4 cents)
+request: Request (1..=4 cents)
+remaining: Balance (0..=4 cents)
+
 withdrawal: start balance=2, 3 steps, remaining becomes balance
 Native checks: scenarios, 2 of 64 command sequences, 6 calls
 Selection: explicit mode; case limit 256
@@ -192,7 +240,7 @@ contract before it generates a native test. This does not require a model
 of the function.
 
 ```sh
-sed 's/\.\.=4/..=1000000/g' withdrawal.contract > next.contract
+sed 's/maximum 4/maximum 1000000/g' withdrawal.contract > next.contract
 node contract.mjs plan next.contract
 node contract.mjs diff withdrawal.contract next.contract
 node contract.mjs compile next.contract --target node-test --bind bank:withdraw > withdrawal.test.mjs
@@ -204,6 +252,10 @@ The result separates a fact about the contract from a plan for the code:
 ```text
 withdrawal: 1000001000000 input combinations
 Z3: at least one permitted remaining for every input combination
+
+balance: Balance (0..=1000000 cents)
+request: Request (1..=1000000 cents)
+remaining: Balance (0..=1000000 cents)
 
 Native checks: property, 256 of 1000001000000 inputs
 Selection: above budget (case limit 256)
@@ -292,7 +344,7 @@ that a production function implements the model.
 Each `input` declares an inclusive range of signed 32-bit integers.
 The order of declaration is the order of the function arguments.
 Use `expect` for a Boolean result, as in [overtime.contract](overtime.contract).
-Use `result` with a range and one or more `ensure` clauses for an integer.
+Use `result` with a range or type and one or more `ensure` clauses for an integer.
 The result must be in range and satisfy every clause. Use `i32` for
 integers in Rust and Blood, `number` in Node, and `Int` in Z3.
 

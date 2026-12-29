@@ -78,9 +78,10 @@ assert.equal(actual, expected, \`${point}: expected ${output}=\${expected}, got 
   }
   const lines = [];
   if (node) lines.push(`assert.ok(Number.isInteger(actual), \`${diagnostic}: expected an integer\`);`);
-  for (const expr of conditions(spec)) {
+  for (const [index, expr] of conditions(spec).entries()) {
     const check = render(expr, names, target);
-    const message = `${diagnostic} violates ${render(expr, new Map(), 'text')}`;
+    const type = index === 0 && result?.type ? `${result.type} ` : '';
+    const message = `${diagnostic} violates ${type}${render(expr, new Map(), 'text')}`;
     if (node) lines.push(`assert.ok(${check}, \`${message}\`);`);
     else if (rust) lines.push(`assert!(${check}, "${message}", ${fields.join(', ')}, actual);`);
     else lines.push(`std.test.assert_eq("${message}", ${check}, true)`);

@@ -1,0 +1,9 @@
+type Money {
+  representation integer
+  unit cents
+  minimum 0
+}
+
+type PositiveMoney extends Money {
+  minimum 1
+}

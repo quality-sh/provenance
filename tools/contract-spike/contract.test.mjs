@@ -10,12 +10,14 @@ import { fileURLToPath } from 'node:url';
 const cli = fileURLToPath(new URL('contract.mjs', import.meta.url));
 const overtime = readFileSync(new URL('overtime.contract', import.meta.url), 'utf8');
 const withdrawal = readFileSync(new URL('withdrawal.contract', import.meta.url), 'utf8');
+const money = readFileSync(new URL('money.types', import.meta.url), 'utf8');
 
 function project(t, original = overtime, binding = 'payroll:qualifies') {
   const cwd = mkdtempSync(join(tmpdir(), 'contract-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const write = (file, text) => writeFileSync(join(cwd, file), text);
   write('old.contract', original);
+  write('money.types', money);
 
   function run(program, args, status = 0) {
     const env = { ...process.env };
@@ -70,6 +72,72 @@ test('a typo, empty domain or extra declaration prevents generation', t => {
     write('bad.contract', change);
     assert.match(run(process.execPath, [cli, 'plan', 'bad.contract'], 1), diagnostic);
   }
+});
+
+const amounts = `${money}type Fee extends PositiveMoney { maximum 3 }`;
+
+test('imported refinements restrict test inputs and reject an invalid result from a subject', t => {
+  const { run, write, compile } = project(t, `import "fees.types"
+    contract charge {
+      input fee: Fee
+      result charged: PositiveMoney
+      ensure charged <= fee
+    }`);
+  write('fees.types', amounts);
+  const plan = run(process.execPath, [cli, 'plan', 'old.contract']);
+  assert.match(plan, /fee: Fee.*1\.\.=3 cents/);
+  assert.match(plan, /charged: PositiveMoney.*1\.\.=2147483647 cents/);
+  assert.match(plan, /exhaustion, 3 of 3/);
+  write('check.test.mjs', compile('node-test', 'shop:charge'));
+  write('shop.mjs', `import assert from 'node:assert/strict';
+    const fees = [];
+    export function charge(fee) { fees.push(fee); return fee; }
+    process.on('exit', () => assert.deepEqual(fees, [1,2,3]));`);
+  run(process.execPath, ['--test', 'check.test.mjs']);
+  write('shop.mjs', 'export const charge = fee => 0;');
+  assert.match(run(process.execPath, ['--test', 'check.test.mjs'], 1), /charged=0.*PositiveMoney/);
+});
+
+test('incompatible units cannot enter arithmetic, comparisons, result checks or state feedback', t => {
+  const { run, write } = project(t);
+  const prefix = `${amounts}
+    type Duration { representation integer unit seconds minimum 1 maximum 3 }
+    contract mix { input price: Fee input time: Duration `;
+  for (const [body, flags] of [
+    ['expect ok = price + time > 0', []],
+    ['expect ok = time < price - 1', []],
+    ['result amount: Fee ensure amount == time', []],
+    ['result amount: Fee ensure amount == price', ['--start', 'time=1', '--steps', '2']],
+  ]) {
+    write('old.contract', `${prefix}${body} }`);
+    const error = run(process.execPath, [cli, 'plan', 'old.contract', ...flags], 1);
+    assert.match(error, /cents.*seconds|seconds.*cents/);
+  }
+});
+
+test('type declarations reject duplicate names, empty or wider domains and changes of unit', t => {
+  const { run, write } = project(t);
+  for (const [declaration, error] of [
+    ['type Money { representation integer }', /Duplicate.*Money/],
+    ['type X extends Fee { maximum 0 }', /empty/],
+    ['type X extends Fee { minimum 0 }', /widen/],
+    ['type X extends Fee { unit seconds }', /unit/],
+    ['type X extends Missing { minimum 1 }', /Unknown.*Missing/],
+    ['type X { representation decimal }', /integer/],
+    ['type X { representation integer minimum 0 minimum 1 }', /Duplicate.*minimum/],
+  ]) {
+    write('old.contract', `${amounts} ${declaration} ${overtime}`);
+    assert.match(run(process.execPath, [cli, 'plan', 'old.contract'], 1), error);
+  }
+});
+
+test('type renames preserve meaning but identical bounds do not hide a change of unit', t => {
+  const source = `${amounts} contract sale { input price: Fee expect ok = price > 1 }`;
+  const { diff, write, run } = project(t, source);
+  assert.equal(diff(source.replaceAll('Fee', 'Cost')), 'sale: no change\n');
+  assert.match(diff(source.replace('maximum 3', 'maximum 4')), /price 4: ok outside -> true/);
+  write('new.contract', source.replace('unit cents', 'unit dollars'));
+  assert.match(run(process.execPath, [cli, 'diff', 'old.contract', 'new.contract'], 1), /price.*cents.*dollars/);
 });
 
 test('Node calls the independent subject once for every hour and detects an inclusive cutoff', t => {
@@ -127,7 +195,7 @@ test('plan and diff describe allowed results, not a preferred implementation', t
   assert.match(plan, /balance=4, request=3: remaining 1\.\.=3/);
   assert.equal(diff(withdrawal.replace('remaining <= balance', 'remaining <= balance + 0')),
     'withdrawal: no change\n');
-  const changes = diff(withdrawal.replace('}', 'ensure remaining != 0 || balance != 4\n}'));
+  const changes = diff(withdrawal.replace(/^}/m, 'ensure remaining != 0 || balance != 4\n}'));
   assert.equal(changes, 'withdrawal: balance=4, request=4: remaining 0..=3 -> 1..=3\n');
 });
 
@@ -151,9 +219,9 @@ test('a result can have a hole even when its declared range spans all signed int
 });
 
 test('an added input pair is distinct from a change in allowed outputs', t => {
-  const contract = withdrawal.replace('0..=4', '0..=0');
+  const contract = withdrawal.replace('maximum 4', 'maximum 0');
   const { diff } = project(t, contract);
-  assert.equal(diff(contract.replace('1..=4', '1..=5')),
+  assert.equal(diff(contract.replace('maximum 4', 'maximum 5')),
     'withdrawal: balance=0, request=5: remaining outside -> 0\n');
 });
 
@@ -220,7 +288,7 @@ test('Z3 cannot accept a fractional balance as an integer result', t => {
   assert.match(run('z3', ['check.smt2'], 1), /sort mismatch|invalid function definition/i);
 });
 
-const large = withdrawal.replaceAll('..=4', '..=1000000');
+const large = withdrawal.replaceAll('maximum 4', 'maximum 1000000');
 
 test('auto selects exhaustion at the budget and explains the loss of coverage above it', t => {
   const { run, write } = project(t);
@@ -292,9 +360,9 @@ test('a trillion input pairs get a symbolic consistency check and an exact chang
   assert.match(plan, /boundary.*seed/);
   assert.equal(diff(large.replace('remaining <= balance', 'remaining <= balance + 0')),
     'withdrawal: no change\n');
-  const change = diff(large.replace('}', 'ensure remaining != 0 || balance != 1000000\n}'));
+  const change = diff(large.replace(/^}/m, 'ensure remaining != 0 || balance != 1000000\n}'));
   assert.match(change, /removed.*balance=1000000, request=1000000.*remaining=0/);
-  write('bad.contract', large.replace('}', 'ensure balance != 543210\n}'));
+  write('bad.contract', large.replace(/^}/m, 'ensure balance != 543210\n}'));
   assert.match(run(process.execPath, [cli, 'plan', 'bad.contract'], 1), /No permitted remaining.*balance=543210/);
 });
 
@@ -431,7 +499,7 @@ test('sequence planning rejects an invalid start or a permitted result outside t
     ensure next == state + shift
   }`);
   assert.match(plan('state=-1'), /next=-?3.*outside.*state/);
-  write('old.contract', withdrawal.replace('result remaining: 0..=4', 'result remaining: 0..=10'));
+  write('old.contract', withdrawal.replace('result remaining: Balance', 'result remaining: Money'));
   assert.match(plan('balance=2', 0), /step 2: balance=0/);
 });
 
