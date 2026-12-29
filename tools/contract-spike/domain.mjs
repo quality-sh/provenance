@@ -1,4 +1,4 @@
-import { parseContract } from './syntax.mjs';
+import { parseSpecification } from './syntax.mjs';
 import { checkTotality, symbolicChanges } from './solver.mjs';
 import { sameUnit } from './types.mjs';
 
@@ -69,7 +69,8 @@ export function allowedAt({ expression, result, output }, values) {
 }
 
 export function parse(text, readTypes) {
-  const spec = parseContract(text, readTypes);
+  const spec = parseSpecification(text, readTypes);
+  if (spec.laws) return spec;
   const { inputs, result, expression } = spec;
   spec.count = inputs.reduce((total, { lo, hi }) => total * BigInt(hi - lo + 1), 1n);
   const tests = [...comparisons(expression)];

@@ -1,0 +1,8 @@
+import "money.types"
+
+domain closed_bank {
+  state balances: Money[]
+  state in_transit: Money[]
+
+  conserve balances.sum + in_transit.sum
+}

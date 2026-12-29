@@ -20,6 +20,61 @@ node --test overtime.test.mjs
 The first difference is `hours=38: expected eligible=false, got true`.
 The compiler reads only the contract. The test runner loads the subject.
 
+## Start with a domain law
+
+[closed_bank.domain](closed_bank.domain) describes a closed system. Funds
+can move between accounts or be in transit. No funds enter or leave.
+
+```text
+import "money.types"
+
+domain closed_bank {
+  state balances: Money[]
+  state in_transit: Money[]
+
+  conserve balances.sum + in_transit.sum
+}
+```
+
+`plan` shows the comparison that follows from the law. `compile` binds
+it to a function that supplies a history of observed states.
+
+```sh
+node contract.mjs plan closed_bank.domain
+node contract.mjs compile closed_bank.domain --target node-test \
+  --bind transfers:journal > closed_bank.test.mjs
+node --test closed_bank.test.mjs
+```
+
+Try all three bindings in [transfers.mjs](transfers.mjs):
+
+| Binding | Observed changes | Result |
+| --- | --- | --- |
+| `transfers:direct` | Both balances change in one commit. | 10 cents before and after. |
+| `transfers:journal` | Dispatch moves 4 cents into transit. Settlement credits the recipient. | 10 cents in all three states. |
+| `transfers:lost` | The journal omits the funds in transit. The recipient still gets 4 cents later. | The first change fails: 10 to 6 cents. |
+
+The projection determines which implementation facts represent balances
+and funds in transit. It must supply a complete state at each relevant
+commit. The checker cannot detect a change between omitted observations.
+An absent field or fewer than two states gives an inconclusive result.
+
+Any language can supply the same observations. Save this array as
+`history.json` and run `node contract.mjs check closed_bank.domain history.json`:
+
+```json
+[
+  {"balances": [7, 3], "in_transit": []},
+  {"balances": [3, 3], "in_transit": [4]},
+  {"balances": [3, 7], "in_transit": []}
+]
+```
+
+Use `conserve` with a scalar, a list's `sum` or `count`, or a sum of
+terms with matching units. Each clause applies to each consecutive pair
+of states. Conservation alone permits no change and a payment to the
+wrong recipient. Completion and destination need separate obligations.
+
 ## Share domain types
 
 [money.types](money.types) defines `Money` as a nonnegative integer in
@@ -423,5 +478,5 @@ not limit these contract checks.
 The contract name identifies the behaviour. Links to Rules, Requirements
 and Sources belong in the graph. The experiment does not write graph records.
 
-Run `node --test contract.test.mjs observations.test.mjs` with `rustc`, `blood` and `z3` on
+Run `node --test contract.test.mjs observations.test.mjs laws.test.mjs` with `rustc`, `blood` and `z3` on
 `PATH` to exercise all four targets against correct and incorrect subjects.

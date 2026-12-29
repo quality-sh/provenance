@@ -6,10 +6,16 @@ import { compile } from './targets.mjs';
 import { coverageChange, explain, policy, select } from './planner.mjs';
 import { stateInput } from './sequences.mjs';
 import { describeTypes } from './types.mjs';
+import { checkHistory, compileLaws, planLaws } from './laws.mjs';
 
 const usage = `node contract.mjs plan FILE
 node contract.mjs diff BEFORE AFTER
 node contract.mjs compile FILE --target node-test|rust-test|blood-test|z3 --bind module:function
+
+Domain laws:
+node contract.mjs plan DOMAIN
+node contract.mjs check DOMAIN HISTORY.json
+node contract.mjs compile DOMAIN --target node-test --bind module:history
 
 Native verification options for plan, diff and compile:
   --mode auto|exhaustion|examples|property|scenarios  --budget CALLS (default 256)
@@ -43,6 +49,18 @@ function main() {
   const [command, file, other] = positionals;
   if (values.help) return usage;
   const { target, bind, factory, observer, ...options } = values;
+  if (!file || !['plan', 'check', 'diff', 'compile'].includes(command)) throw Error(usage);
+  const spec = load(file);
+  if (spec.laws) {
+    if (command === 'plan' && !other && !Object.keys(values).length) return planLaws(spec);
+    if (command === 'check' && positionals.length === 3 && !Object.keys(values).length) {
+      return checkHistory(spec, JSON.parse(readFileSync(other, 'utf8')));
+    }
+    if (command === 'compile' && !other && target === 'node-test' && bind && Object.keys(values).length === 2) {
+      return compileLaws(spec, bind);
+    }
+    throw Error('For a domain use plan, check HISTORY.json or compile --target node-test --bind module:history');
+  }
   if (factory && (!options.start || !['node-test', 'rust-test'].includes(target))) {
     throw Error('--factory requires a Node or Rust sequence test');
   }
@@ -50,7 +68,6 @@ function main() {
     if (target === 'z3' && Object.keys(options).some(key => !['start', 'steps'].includes(key))) {
       throw Error('Native test options do not apply to Z3');
     }
-    const spec = load(file);
     if (spec.observations.length && target !== 'node-test') {
       throw Error(`${target} cannot check runtime observations. Select node-test.`);
     }
@@ -68,7 +85,6 @@ function main() {
   if (target || bind || observer !== undefined) throw Error(usage);
   const settings = policy(options);
   if (command === 'plan' && positionals.length === 2) {
-    const spec = load(file);
     const selection = select(spec, settings);
     const summary = selection.sequence ? '' : selection.tests ? `${spec.name}: ${spec.count} input combinations` : plan(spec);
     const types = describeTypes(spec).join('\n');
@@ -79,12 +95,12 @@ function main() {
   }
   if (command === 'diff' && positionals.length === 3) {
     if (settings.start) throw Error('diff compares single calls. Use plan to compare sequences.');
-    const before = load(file);
     const after = load(other);
-    if (before.observations.length || after.observations.length) {
+    if (after.laws) throw Error('diff needs two operation contracts');
+    if (spec.observations.length || after.observations.length) {
       throw Error('diff cannot compare runtime observations');
     }
-    return diff(before, after) + coverageChange(before, after, settings);
+    return diff(spec, after) + coverageChange(spec, after, settings);
   }
   throw Error(usage);
 }

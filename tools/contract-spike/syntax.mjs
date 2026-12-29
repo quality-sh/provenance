@@ -1,4 +1,5 @@
 import { checkUnits, declarations, lookup } from './types.mjs';
+import { parseLaws } from './laws.mjs';
 
 function cursor(text) {
   const tokens = text.match(/"[^"\n]*"|[a-zA-Z_]\w*|\d+|\.\.=|[<>!=]=|&&|\|\||\S/g) ?? [];
@@ -26,7 +27,7 @@ function cursor(text) {
 }
 
 // A leaf is an integer or a declared name. A branch is [operator, left, right].
-export function parseContract(text, readTypes) {
+export function parseSpecification(text, readTypes) {
   const source = cursor(text);
   const { take, accept, identifier, number, peek } = source;
   const types = new Map();
@@ -51,6 +52,7 @@ export function parseContract(text, readTypes) {
     return { lo, hi };
   }
 
+  if (accept('domain')) return parseLaws(source, range);
   take('contract');
   const name = identifier();
   take('{');

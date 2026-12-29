@@ -16,6 +16,16 @@ and the unit of its parent.
 The measure of a value, for example cents or seconds. Two values can
 have the same representation and different units.
 
+## Domain law
+
+A constraint on the states or changes that a domain permits. A conservation
+law requires a quantity to stay constant across each change.
+
+## Projection
+
+The mapping from an implementation's state to the facts in a domain.
+For example, an account table and a journal can both give current balances.
+
 ## Target
 
 The language and verification framework that receive a check for a contract.
