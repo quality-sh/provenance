@@ -399,3 +399,125 @@ test('named withdrawal scenarios allow both payment policies and detect overpaym
     assert.match(output, /balance=2, request=1: remaining=0/);
   }
 });
+
+const sequence = ['--start', 'balance=2', '--steps', '3'];
+
+test('sequence plans count commands, report bounds on all permitted traces and charge every call', t => {
+  const { run, write } = project(t, withdrawal);
+  const args = [cli, 'plan', 'old.contract', ...sequence];
+  const plan = run(process.execPath, args);
+  assert.match(plan, /exhaustion, 64 of 64 command sequences, 192 calls/);
+  assert.match(plan, /step 1: balance min=0, max=1/);
+  assert.match(plan, /step 2: balance=0 for every permitted trace/);
+  assert.match(plan, /step 3: balance=0 for every permitted trace/);
+  assert.match(run(process.execPath, [...args, '--budget', '191', '--mode', 'exhaustion'], 1), /192 calls.*191/);
+  write('old.contract', large);
+  const bounded = run(process.execPath, args);
+  assert.match(bounded, /scenarios, 2 of 1000000000000000000 command sequences, 6 calls/);
+  assert.match(bounded, /request=2.*request=1.*request=1/);
+  assert.match(run(process.execPath, [...args, '--budget', '5'], 1), /6 calls.*5/);
+});
+
+test('sequence planning rejects an invalid start or a permitted result outside the state domain', t => {
+  const { run, write } = project(t, withdrawal);
+  const plan = (start, status = 1) =>
+    run(process.execPath, [cli, 'plan', 'old.contract', '--steps', '2', '--start', start], status);
+  assert.match(plan('balance=5'), /balance.*0\.\.=4/);
+  assert.match(plan('missing=2'), /missing/);
+  write('old.contract', `contract shift {
+    input shift: -1..=1
+    input state: -2..=2
+    result next: -3..=3
+    ensure next == state + shift
+  }`);
+  assert.match(plan('state=-1'), /next=-?3.*outside.*state/);
+  write('old.contract', withdrawal.replace('result remaining: 0..=4', 'result remaining: 0..=10'));
+  assert.match(plan('balance=2', 0), /step 2: balance=0/);
+});
+
+test('a fresh account sees each command sequence and its own previous result', t => {
+  const { write, run, compile } = project(t, withdrawal);
+  write('check.test.mjs', compile('node-test', 'bank:open', ...sequence, '--factory'));
+  write('bank.mjs', `
+    import assert from 'node:assert/strict';
+    const histories = [];
+    export function open(balance) {
+      assert.equal(balance, 2);
+      const history = [];
+      histories.push(history);
+      return request => {
+        history.push(request);
+        return balance = Math.max(0, balance - 1);
+      };
+    }
+    process.on('exit', () => {
+      assert.equal(histories.length, 64);
+      assert.equal(new Set(histories.map(h => h.join(','))).size, 64);
+      assert.ok(histories.every(h => h.length === 3));
+    });`);
+  run(process.execPath, ['--test', 'check.test.mjs']);
+  write('bank.mjs', readFileSync(new URL('bank.mjs', import.meta.url), 'utf8'));
+  write('check.test.mjs', compile('node-test', 'bank:open', ...sequence, '--factory', '--mode', 'scenarios'));
+  run(process.execPath, ['--test', 'check.test.mjs']);
+  write('check.test.mjs', compile('node-test', 'bank:stale', ...sequence, '--factory', '--mode', 'scenarios'));
+  const failure = run(process.execPath, ['--test', 'check.test.mjs'], 1);
+  assert.match(failure, /step 2: balance=1, request=1: remaining=1/);
+});
+
+test('stateful scenarios follow either legal path and check the third call in all native runners', t => {
+  const { write, run, compile } = project(t, withdrawal);
+  const checks = (target, fn) => compile(target, `bank:${fn}`, ...sequence, '--mode', 'scenarios');
+  write('bank.mjs', readFileSync(new URL('bank.mjs', import.meta.url), 'utf8') +
+    '\nexport const bad = (b, r) => b === 0 ? 1 : Math.max(b - r, 0);');
+  for (const fn of ['withdraw', 'partial']) {
+    write('check.test.mjs', checks('node-test', fn));
+    run(process.execPath, ['--test', 'check.test.mjs']);
+  }
+  write('check.test.mjs', checks('node-test', 'bad'));
+  const bad = 'pub fn bad(b: i32, r: i32) -> i32 { if b == 0 { 1 } else if b > r { b - r } else { 0 } }';
+  write('bank.rs', bad);
+  write('check.rs', checks('rust-test', 'bad'));
+  run('rustc', ['--test', 'check.rs', '-o', 'check']);
+  write('package.blood', 'Package { name: "bank" }');
+  write('lib.blood', `namespace bank\n${bad}`);
+  write('contract_tests.blood', checks('blood-test', 'bad'));
+  for (const output of [run(process.execPath, ['--test', 'check.test.mjs'], 1),
+    run('./check', [], 101), run('blood', ['test', '--engine', 'vm'], 1)]) {
+    assert.match(output, /step 3: balance=0, request=1: remaining=1/);
+  }
+});
+
+test('Z3 finds a model violation only after the faulty state is reachable', t => {
+  const { write, run, compile } = project(t, withdrawal);
+  const query = steps => {
+    write('trace.smt2', compile('z3', 'bank:pay', '--start', 'balance=2', '--steps', steps));
+    return run('z3', ['-model', 'trace.smt2']);
+  };
+  write('bank.smt2', '(define-fun pay ((b Int) (r Int)) Int (ite (> b 0) (- b 1) 1))');
+  assert.match(query('2'), /^unsat\s*$/);
+  assert.match(query('3'), /^sat\s+.*request/s);
+  write('bank.smt2', '(define-fun pay ((b Int) (r Int)) Int (ite (> b 0) (- b 1) 0))');
+  assert.match(query('3'), /^unsat\s*$/);
+  write('bank.smt2', '(define-fun pay ((b Int) (r Int)) Int (- 1))');
+  assert.match(query('3'), /^sat\s/);
+});
+
+test('the Rust factory takes the state separately from the other inputs in declaration order', t => {
+  const { write, run, compile } = project(t, `contract meter {
+    input left: 0..=1
+    input value: -2..=2
+    input right: 2..=3
+    result next: -2..=2
+    ensure next == left - right || next == value
+  }`);
+  write('meter.rs', `pub fn open(initial: i32) -> impl FnMut(i32, i32) -> i32 {
+    let mut value = initial;
+    move |left, right| {
+      if left == 1 { value = left - right; }
+      value
+    }
+  }`);
+  write('check.rs', compile('rust-test', 'meter:open', '--factory', '--start', 'value=-1', '--steps', '2'));
+  run('rustc', ['--test', 'check.rs', '-o', 'check']);
+  assert.match(run('./check', []), /16 passed/);
+});

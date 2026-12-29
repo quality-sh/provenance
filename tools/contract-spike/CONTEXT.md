@@ -29,6 +29,17 @@ A plan describes intended coverage. A run records what happened.
 A named input, the results the contract permits for that input, and
 the reason to check it. One input can serve several purposes.
 
+## Command sequence
+
+An initial state and an ordered list of calls. Each call receives the
+previous result as its state. The other inputs form the command.
+
+## Trace
+
+A command sequence with a result for each call. The same sequence can
+have several permitted traces. A possible trace describes what can occur.
+An observed trace describes what the subject did.
+
 ## Independent violation
 
 An input and result that violate one condition and satisfy all the others.

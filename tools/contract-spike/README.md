@@ -97,6 +97,94 @@ and lists the reasons above the test. It refuses a budget that cannot
 fit all the distinct inputs. The scenarios exercise individual calls.
 They do not establish that the subject is correct for all inputs.
 
+## Generate a sequence of withdrawals
+
+Use `--start` to select the input that receives the previous result.
+Give its initial value and the number of steps. Use an integer contract
+and put `z3` on `PATH`.
+
+```sh
+node contract.mjs plan withdrawal.contract --start balance=2 --steps 3 --mode scenarios
+```
+
+```text
+withdrawal: start balance=2, 3 steps, remaining becomes balance
+Native checks: scenarios, 2 of 64 command sequences, 6 calls
+Selection: explicit mode; case limit 256
+Z3: reachable state bounds under the contract:
+  step 1: balance min=0, max=1
+  step 2: balance=0 for every permitted trace
+  step 3: balance=0 for every permitted trace
+Commands for the native tests (each step uses the actual result):
+  withdrawal_sequence_1: request=2 -> request=1 -> request=1
+  withdrawal_sequence_2: request=1 -> request=1 -> request=1
+```
+
+For the first sequence, `withdraw` gives balances `0, 0, 0`. The function
+`partial` gives `1, 0, 0`. Each test checks the actual result against
+the contract before it uses that result as the next balance.
+
+```sh
+node contract.mjs compile withdrawal.contract --start balance=2 --steps 3 \
+  --mode scenarios --target node-test --bind bank:partial > withdrawal.test.mjs
+node --test withdrawal.test.mjs
+```
+
+For a subject that keeps its own state, use `--factory` in Node or Rust.
+The test calls the factory once per sequence with the initial state.
+The returned function takes the other inputs in declaration order and
+returns the new state. In Rust it can be an `FnMut`.
+
+```sh
+node contract.mjs compile withdrawal.contract --start balance=2 --steps 3 \
+  --mode scenarios --target node-test --bind bank:open --factory > withdrawal.test.mjs
+node --test withdrawal.test.mjs
+```
+
+Repeat with `bank:stale`. The first withdrawal is correct. The second
+uses the opening balance again. The test reports the step, the inputs,
+the result and the condition that failed.
+
+### What the plan covers
+
+The compiler checks that each permitted result can be the next state.
+It uses Z3 to find the lowest and highest reachable states after each
+step. Some values between those bounds can be unreachable.
+
+* `scenarios` takes a command sequence to each bound. It completes shorter
+  sequences with the lowest input values and removes duplicates. A subject
+  can choose another permitted path for those same commands.
+* `exhaustion` runs every command sequence from the specified start.
+  Four requests at each of three steps give 64 sequences and 192 calls.
+  This covers the command sequences, not every possible choice of results.
+* `auto` selects exhaustion if the calls fit the budget and the generation
+  limit of 10,000 calls. Otherwise it selects scenarios. If the selected
+  sequences exceed the budget, generation fails.
+
+Use 1 to 16 steps. A sequence repeats one operation with one integer state.
+`diff` compares individual calls.
+
+### Check a model over the same number of steps
+
+For a model in `bank.smt2`, use `--target z3` with the same start and
+step count. For example, this model pays one unit when funds are available
+but adds a unit to an empty account:
+
+```smt2
+(define-fun pay ((balance Int) (request Int)) Int
+  (ite (> balance 0) (- balance 1) 1))
+```
+
+```sh
+node contract.mjs compile withdrawal.contract --start balance=2 --steps 3 \
+  --target z3 --bind bank:pay | z3 -in -model
+```
+
+For two steps, Z3 returns `unsat`: no command sequence violates the
+contract. For three steps it returns `sat`: the third call starts at 0
+and returns 1. This check covers the supplied model from the specified
+start through the specified step. It does not run the native code.
+
 ## Try a trillion input pairs
 
 Put `z3` on `PATH` for this example. The compiler uses Z3 to check the

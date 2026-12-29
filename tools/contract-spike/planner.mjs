@@ -1,5 +1,6 @@
 import { comparisons, evaluate } from './domain.mjs';
 import { scenarios } from './scenarios.mjs';
+import { sequencePlan, describeSequences } from './sequences.mjs';
 
 function positive(text, flag) {
   if (!/^[1-9]\d*$/.test(text) || !Number.isSafeInteger(Number(text))) {
@@ -14,6 +15,16 @@ export function policy(options) {
     throw Error('Select --mode auto, examples, property, exhaustion or scenarios');
   }
   const seed = positive(options.seed ?? '1', 'seed');
+  const { start } = options;
+  let steps;
+  if (start !== undefined || options.steps !== undefined) {
+    if (!start || !options.steps) throw Error('Supply both --start INPUT=VALUE and --steps N');
+    steps = positive(options.steps, 'steps');
+    if (steps > 16) throw Error('Use at most 16 steps per sequence');
+    if (!['auto', 'exhaustion', 'scenarios'].includes(mode)) {
+      throw Error('Sequences support --mode auto, exhaustion or scenarios');
+    }
+  }
   if (seed > 0xffffffff) throw Error('--seed must fit in 32 bits');
   const limit = positive(options.budget ?? '256', 'budget');
   let budget = limit;
@@ -26,7 +37,7 @@ export function policy(options) {
     if (!budget) throw Error('The estimated time budget cannot fit one case');
     reason += `, ${ms} ms at ${us} µs per call (estimate)`;
   }
-  return { mode, budget, seed, reason };
+  return { mode, budget, seed, reason, start, steps };
 }
 
 // Each term is linear. Hold the other values at an endpoint and vary
@@ -88,7 +99,9 @@ function corpus(spec, count, mode, seed) {
   return { cases: [...unique.values()], boundary };
 }
 
-export function select(spec, { mode, budget, seed, reason }) {
+export function select(spec, settings) {
+  if (settings.start) return sequencePlan(spec, settings);
+  const { mode, budget, seed, reason } = settings;
   const fits = spec.count <= BigInt(budget);
   if (mode === 'exhaustion' && !fits) {
     throw Error(`Exhaustion requires ${spec.count} calls. The budget permits ${budget}.`);
@@ -103,6 +116,7 @@ export function select(spec, { mode, budget, seed, reason }) {
 }
 
 export function explain(spec, selection) {
+  if (selection.sequence) return describeSequences(spec, selection);
   const { method, calls, boundary, seed, reason } = selection;
   const lines = [`Native checks: ${method}, ${calls} of ${spec.count} inputs`, `Selection: ${reason}`];
   if (boundary) lines.push(`${boundary} boundary cases` +

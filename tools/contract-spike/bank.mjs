@@ -10,3 +10,15 @@ export function partial(balance, request) {
 export function empty() {
   return 0;
 }
+
+export function open(balance) {
+  return request => {
+    balance = withdraw(balance, request);
+    return balance;
+  };
+}
+
+// Deliberate error: each payment uses the balance at account creation.
+export function stale(balance) {
+  return request => withdraw(balance, request);
+}
