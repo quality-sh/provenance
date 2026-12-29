@@ -1,0 +1,9 @@
+contract withdrawal {
+  input balance: 0..=4
+  input request: 1..=4
+  result remaining: 0..=4
+
+  ensure remaining <= balance
+  ensure remaining >= balance - request
+  ensure balance == 0 || remaining < balance
+}

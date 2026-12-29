@@ -9,12 +9,13 @@ import { fileURLToPath } from 'node:url';
 
 const cli = fileURLToPath(new URL('contract.mjs', import.meta.url));
 const overtime = readFileSync(new URL('overtime.contract', import.meta.url), 'utf8');
+const withdrawal = readFileSync(new URL('withdrawal.contract', import.meta.url), 'utf8');
 
-function project(t) {
+function project(t, original = overtime, binding = 'payroll:qualifies') {
   const cwd = mkdtempSync(join(tmpdir(), 'contract-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const write = (file, text) => writeFileSync(join(cwd, file), text);
-  write('old.contract', overtime);
+  write('old.contract', original);
 
   function run(program, args, status = 0) {
     const env = { ...process.env };
@@ -24,8 +25,8 @@ function project(t) {
     assert.equal(result.status, status, result.stdout + result.stderr);
     return result.stdout + result.stderr;
   }
-  const compile = (target, file = 'old.contract') =>
-    run(process.execPath, [cli, 'compile', file, '--target', target, '--bind', 'payroll:qualifies']);
+  const compile = (target, subject = binding) =>
+    run(process.execPath, [cli, 'compile', 'old.contract', '--target', target, '--bind', subject]);
   const diff = next => {
     write('new.contract', next);
     return run(process.execPath, [cli, 'diff', 'old.contract', 'new.contract']);
@@ -118,4 +119,104 @@ test('Z3 finds a counterexample in the supplied model only for the wrong cutoff'
     const result = run('z3', ['-model', 'check.smt2']);
     assert.match(result, cutoff === 39 ? /^unsat\s*$/ : /^sat\s+.*hours \(\) Int\s+38\)/s);
   }
+});
+
+test('plan and diff describe allowed results, not a preferred implementation', t => {
+  const { run, diff } = project(t, withdrawal);
+  const plan = run(process.execPath, [cli, 'plan', 'old.contract']);
+  assert.match(plan, /^withdrawal: 20 input combinations/);
+  assert.match(plan, /balance=4, request=3: remaining 1\.\.=3/);
+  assert.equal(diff(withdrawal.replace('remaining <= balance', 'remaining <= balance + 0')),
+    'withdrawal: no change\n');
+  const changes = diff(withdrawal.replace('}', 'ensure remaining != 0 || balance != 4\n}'));
+  assert.equal(changes, 'withdrawal: balance=4, request=4: remaining 0..=3 -> 1..=3\n');
+});
+
+test('report an impossible postcondition with its input before emitting a check', t => {
+  const { run } = project(t, withdrawal.replace('balance == 0 || ', ''));
+  const error = run(process.execPath, [cli, 'compile', 'old.contract', '--target', 'node-test',
+    '--bind', 'bank:withdraw'], 1);
+  assert.match(error, /no permitted remaining.*balance=0, request=1/i);
+});
+
+test('a result can have a hole even when its declared range spans all signed integers', t => {
+  const contract = `contract skip {
+    input x: 1..=1
+    result y: -2147483648..=2147483647
+    ensure y != x
+  }`;
+  const { run, diff } = project(t, contract);
+  assert.match(run(process.execPath, [cli, 'plan', 'old.contract']),
+    /x 1: y -2147483648\.\.=0 or 2\.\.=2147483647/);
+  assert.equal(diff(contract.replace('y != x', 'y < x || y > x')), 'skip: no change\n');
+});
+
+test('an added input pair is distinct from a change in allowed outputs', t => {
+  const contract = withdrawal.replace('0..=4', '0..=0');
+  const { diff } = project(t, contract);
+  assert.equal(diff(contract.replace('1..=4', '1..=5')),
+    'withdrawal: balance=0, request=5: remaining outside -> 0\n');
+});
+
+test('a Boolean contract can compare inputs without overflowing a signed 32-bit sum', t => {
+  const { run, compile, write } = project(t, `contract room {
+    input used: 2147483646..=2147483647
+    input extra: 0..=1
+    expect fits = used + extra <= 2147483647
+  }`, 'limit:fits');
+  write('limit.rs', 'pub fn fits(a: i32, b: i32) -> bool { a.checked_add(b).is_some() }');
+  write('check.rs', compile('rust-test'));
+  run('rustc', ['--test', 'check.rs', '-o', 'check']);
+  assert.match(run('./check', []), /1 passed/);
+});
+
+test('Node accepts both withdrawal strategies, but rejects a fractional or excessive payment', t => {
+  const { write, run, compile } = project(t, withdrawal);
+  const bank = readFileSync(new URL('bank.mjs', import.meta.url), 'utf8');
+  write('bank.mjs', `${bank}\nexport const fractional = b => b / 2;`);
+  for (const [symbol, failure] of [
+    ['withdraw'], ['partial'],
+    ['empty', /balance=2, request=1: remaining=0 violates .*balance - request/],
+    ['fractional', /balance=1, request=1: remaining=0.5: expected an integer/],
+  ]) {
+    write('check.test.mjs', compile('node-test', `bank:${symbol}`));
+    const result = run(process.execPath, ['--test', 'check.test.mjs'], failure ? 1 : 0);
+    if (failure) assert.match(result, failure);
+  }
+});
+
+test('Rust and Blood report both inputs when the subject rejects an exact withdrawal', t => {
+  const { write, run, compile } = project(t, withdrawal, 'bank:withdraw');
+  write('check.rs', compile('rust-test'));
+  write('package.blood', 'Package { name: "bank" }');
+  write('contract_tests.blood', compile('blood-test'));
+  for (const wrong of [false, true]) {
+    const body = `if r ${wrong ? '<' : '<='} b { b - r } else { ${wrong ? 'b' : '0'} }`;
+    const fn = `pub fn withdraw(b: i32, r: i32) -> i32 { ${body} }`;
+    write('bank.rs', fn);
+    write('lib.blood', `namespace bank\n${fn}`);
+    run('rustc', ['--test', 'check.rs', '-o', 'check']);
+    const rust = run('./check', [], wrong ? 101 : 0);
+    const blood = run('blood', ['test', '--engine', 'vm'], wrong ? 1 : 0);
+    if (wrong) {
+      for (const result of [rust, blood]) assert.match(result, /balance=1, request=1/);
+    }
+  }
+});
+
+test('Z3 searches for a violation, including a result outside the contract range', t => {
+  const { write, run, compile } = project(t, withdrawal, 'bank:withdraw');
+  write('check.smt2', compile('z3'));
+  for (const expr of ['(ite (> b 0) (- b 1) 0)', '(- b r)']) {
+    write('bank.smt2', `(define-fun withdraw ((b Int) (r Int)) Int ${expr})`);
+    const result = run('z3', ['-model', 'check.smt2']);
+    assert.match(result, expr.startsWith('(ite') ? /^unsat\s*$/ : /^sat\s/);
+  }
+});
+
+test('Z3 cannot accept a fractional balance as an integer result', t => {
+  const { write, run, compile } = project(t, withdrawal, 'bank:withdraw');
+  write('check.smt2', compile('z3'));
+  write('bank.smt2', '(define-fun withdraw ((b Int) (r Int)) Real (ite (> b 0) (- b 0.5) 0.0))');
+  assert.match(run('z3', ['check.smt2'], 1), /sort mismatch|invalid function definition/i);
 });

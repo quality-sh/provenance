@@ -1,77 +1,133 @@
-function nodeTest({ name, input, output, bands }, module, symbol) {
-  const rows = bands.map(b => `    [${b.lo}, ${b.hi}, ${b.value}],`);
-  return `import assert from 'node:assert/strict';
+const smtOperators = { '==': '=', '!=': 'distinct', '&&': 'and', '||': 'or' };
+
+function render(expr, names, target) {
+  if (typeof expr === 'number') {
+    if (target === 'z3' && expr < 0) return `(- ${-expr})`;
+    if (target === 'rust-test') return `${expr}i64`;
+    if (target === 'blood-test') return `(${expr}i64)`;
+    return String(expr);
+  }
+  if (typeof expr === 'string') return names.get(expr) ?? expr;
+  const [op, left, right] = expr;
+  const a = render(left, names, target);
+  const b = render(right, names, target);
+  if (target === 'z3') return `(${smtOperators[op] ?? op} ${a} ${b})`;
+  return `(${a} ${op} ${b})`;
+}
+
+function conditions({ output, result, expression }) {
+  if (!result) return [['==', output, expression]];
+  // Result bounds are obligations, never assumptions on the subject.
+  const inRange = ['&&', ['>=', output, result.lo], ['<=', output, result.hi]];
+  function split(expr) {
+    if (expr[0] !== '&&') return [expr];
+    return [...split(expr[1]), ...split(expr[2])];
+  }
+  return [inRange, ...split(expression)];
+}
+
+function z3(spec, module, symbol) {
+  const { inputs, name, output } = spec;
+  const names = new Map(inputs.map(x => [x.name, `contract_${x.name}`]));
+  if ([...names.values()].includes(symbol)) throw Error('The input and function names conflict');
+  const lines = [
+    `; ${name}: find an input where the model violates the contract for ${output}.`,
+    `(include "${module}.smt2")`,
+  ];
+  for (const { name, lo, hi } of inputs) {
+    lines.push(`(declare-const ${names.get(name)} Int)`);
+    const bounds = ['&&', ['>=', name, lo], ['<=', name, hi]];
+    lines.push(`(assert ${render(bounds, names, 'z3')})`);
+  }
+  const call = `(${symbol} ${[...names.values()].join(' ')})`;
+  names.set(output, 'contract.return');
+  const checks = conditions(spec).map(expr => render(expr, names, 'z3'));
+  lines.push(`(define-fun contract.return () ${spec.result ? 'Int' : 'Bool'} ${call})`,
+    `(assert (not (and\n  ${checks.join('\n  ')})))`, '(check-sat)');
+  return lines.join('\n');
+}
+
+function indent(text) {
+  return text.split('\n').map(line => `    ${line}`).join('\n');
+}
+
+function assertions(spec, target, args) {
+  const { inputs, name, output, result } = spec;
+  const node = target === 'node-test';
+  const rust = target === 'rust-test';
+  const widen = x => node ? x : rust ? `i64::from(${x})` : `${x}.to_i64()`;
+  const names = new Map(inputs.map((input, i) => [input.name, widen(args[i])]));
+  names.set(output, result ? widen('actual') : 'actual');
+  const show = x => node ? `\${${x}}` : rust ? '{}' : `$${x}`;
+  const point = inputs.map((v, i) => `${v.name}=${show(args[i])}`).join(', ');
+  const diagnostic = `${point}: ${output}=${show('actual')}`;
+  if (node && !result) {
+    return `const expected = ${render(spec.expression, names, target)};
+assert.equal(actual, expected, \`${point}: expected ${output}=\${expected}, got \${actual}\`);`;
+  }
+  const lines = [];
+  if (node) lines.push(`assert.ok(Number.isInteger(actual), \`${diagnostic}: expected an integer\`);`);
+  for (const expr of conditions(spec)) {
+    const check = render(expr, names, target);
+    const message = `${diagnostic} violates ${render(expr, new Map(), 'text')}`;
+    if (node) lines.push(`assert.ok(${check}, \`${message}\`);`);
+    else if (rust) lines.push(`assert!(${check}, "${message}", ${args.join(', ')}, actual);`);
+    else lines.push(`std.test.assert_eq("${message}", ${check}, true)`);
+  }
+  return lines.join('\n');
+}
+
+function testSource(spec, module, symbol, target) {
+  const { inputs, name, output, result } = spec;
+  const node = target === 'node-test';
+  const rust = target === 'rust-test';
+  const args = inputs.map((_, i) => `x${i}`);
+  const type = result ? 'i32' : 'bool';
+  const call = `(${args.join(', ')})`;
+  const invoke = node ? `const actual = subject${call};`
+    : rust ? `let actual: ${type} = subject::${symbol}${call};`
+    : `let actual: ${type} = ${module}.${symbol}${call}`;
+  let body = `${invoke}\n${assertions(spec, target, args)}`;
+  for (let i = inputs.length - 1; i >= 0; i--) {
+    const { lo, hi } = inputs[i];
+    const x = args[i];
+    if (node) body = `for (let ${x} = ${lo}; ${x} <= ${hi}; ${x}++) {\n${indent(body)}\n}`;
+    else if (rust) body = `for ${x} in ${lo}i32..=${hi}i32 {\n${indent(body)}\n}`;
+    else body = `loop (${x}: i32 = ${lo}) {
+${indent(body)}
+    if ${x} == ${hi} { break }
+    continue(${x} + 1)
+}`;
+  }
+  if (node) return `import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ${symbol} as subject } from './${module}.mjs';
 
 test('${name}: ${output}', () => {
-  for (const [lo, hi, expected] of [
-${rows.join('\n')}
-  ]) {
-    for (let x = lo; x <= hi; x++) {
-      const actual = subject(x);
-      assert.equal(actual, expected, \`${input}=\${x}: expected ${output}=\${expected}, got \${actual}\`);
-    }
-  }
+${indent(body)}
 });`;
-}
-
-function rustTest({ name, input, output, bands }, module, symbol) {
-  const rows = bands.map(b => `        (${b.lo}..=${b.hi}, ${b.value}),`);
-  return `#[path = "${module}.rs"]
+  if (rust) return `#[path = "${module}.rs"]
 mod subject;
 
 #[test]
 fn contract_${name}() {
-    for (inputs, expected) in [
-${rows.join('\n')}
-    ] {
-        for x in inputs {
-            let actual: bool = subject::${symbol}(x);
-            assert_eq!(actual, expected, "${input}={x}: ${output}");
-        }
-    }
+${indent(body)}
 }`;
-}
-
-function bloodTest({ name, input, output, bands }, module, symbol) {
-  const checks = bands.map(({ lo, hi, value }) => `    loop (x: i32 = ${lo}) {
-        std.test.assert_eq("${input}=$x: ${output}", ${symbol}(x), ${value})
-        if x == ${hi} { break }
-        continue(x + 1)
-    }`);
   return `namespace ${module}
 
 test "contract ${name}" {
-${checks.join('\n')}
+${indent(body)}
 }`;
 }
 
-const int = n => n < 0 ? `(- ${-n})` : `${n}`;
-
-function z3({ name, input, output, bands }, module, symbol) {
-  const x = `contract_${input}`;
-  if (x === symbol) throw Error('The model function and the input symbol have the same name');
-  const between = (lo, hi) => `(and (<= ${int(lo)} ${x}) (<= ${x} ${int(hi)}))`;
-  const yes = bands.filter(b => b.value).map(b => between(b.lo, b.hi));
-  const expected = yes.length > 1 ? `(or ${yes.join(' ')})` : yes[0] ?? 'false';
-  return `; ${name}: find an input where the model disagrees about ${output}.
-(include "${module}.smt2")
-(declare-const ${x} Int)
-(assert ${between(bands[0].lo, bands.at(-1).hi)})
-(assert (distinct (${symbol} ${x}) ${expected}))
-(check-sat)`;
-}
-
-const targets = new Map([
-  ['node-test', nodeTest], ['rust-test', rustTest], ['blood-test', bloodTest], ['z3', z3],
-]);
-
 export function compile(contract, target, binding) {
-  const emit = targets.get(target);
-  if (!emit) throw Error(`Select --target ${[...targets.keys()].join(', ')}`);
   if (!/^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$/.test(binding)) {
     throw Error('Use --bind module:function with lower-case names');
   }
-  return emit(contract, ...binding.split(':'));
+  const [module, symbol] = binding.split(':');
+  if (target === 'z3') return z3(contract, module, symbol);
+  if (['node-test', 'rust-test', 'blood-test'].includes(target)) {
+    return testSource(contract, module, symbol, target);
+  }
+  throw Error('Select --target node-test, rust-test, blood-test or z3');
 }

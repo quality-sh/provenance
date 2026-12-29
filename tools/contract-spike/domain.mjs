@@ -1,103 +1,135 @@
-const compare = new Map([
-  ['<', (x, n) => x < n], ['<=', (x, n) => x <= n],
-  ['>', (x, n) => x > n], ['>=', (x, n) => x >= n],
-  ['==', (x, n) => x === n], ['!=', (x, n) => x !== n],
-]);
+import { parseContract } from './syntax.mjs';
 
-// A comparison with n can change only at n or n + 1. Split there, then
-// join adjacent intervals that have the same result.
-export function parse(text) {
-  const tokens = text.match(/[a-zA-Z_]\w*|-?\d+|\.\.=|[<>!=]=|&&|\|\||\S/g) ?? [];
-  let at = 0;
-  function take(pattern, label = pattern) {
-    const word = tokens[at++];
-    if (!word || !(typeof pattern === 'string' ? word === pattern : pattern.test(word))) {
-      throw Error(`Expected ${label}, got ${word ?? 'end of file'}`);
-    }
-    return word;
-  }
-  const identifier = () => take(/^[a-z][a-z0-9_]*$/, 'a name');
-  function integer() {
-    const n = Number(take(/^-?\d+$/, 'an integer'));
-    if (n < -2147483648 || n > 2147483647) throw Error('Integer outside the signed 32-bit range');
-    return n;
-  }
-  take('contract');
-  const name = identifier();
-  take('{');
-  take('input');
-  const input = identifier();
-  take(':');
-  const min = integer();
-  take('..=');
-  const max = integer();
-  if (min > max) throw Error('The input domain is empty');
-  take('expect');
-  const output = identifier();
-  if (output === input) throw Error('Input and result must have different names');
-  take('=');
+const operations = {
+  '+': (a, b) => a + b, '-': (a, b) => a - b,
+  '<': (a, b) => a < b, '<=': (a, b) => a <= b,
+  '>': (a, b) => a > b, '>=': (a, b) => a >= b,
+  '==': (a, b) => a === b, '!=': (a, b) => a !== b,
+  '&&': (a, b) => a && b, '||': (a, b) => a || b,
+};
 
-  const cuts = new Set([min, max + 1]);
-  function comparison() {
-    take(input);
-    const op = compare.get(tokens[at++]);
-    if (!op) throw Error(`Unknown comparison: ${tokens[at - 1]}`);
-    const n = integer();
-    for (const cut of [n, n + 1]) {
-      if (min < cut && cut <= max) cuts.add(cut);
-    }
-    return x => op(x, n);
-  }
-  const alternatives = [[comparison()]];
-  while (tokens[at] === '&&' || tokens[at] === '||') {
-    if (tokens[at++] === '||') alternatives.push([]);
-    alternatives.at(-1).push(comparison());
-  }
-  take('}');
-  if (at !== tokens.length) throw Error(`Unexpected token: ${tokens[at]}`);
-
-  const bands = [];
-  for (const [lo, hi] of intervals(cuts)) {
-    const value = alternatives.some(group => group.every(check => check(lo)));
-    if (bands.at(-1)?.value === value) bands.at(-1).hi = hi;
-    else bands.push({ lo, hi, value });
-  }
-  return { name, input, output, bands };
+function evaluate(expr, values) {
+  if (typeof expr === 'number') return expr;
+  if (typeof expr === 'string') return values[expr];
+  const [op, left, right] = expr;
+  return operations[op](evaluate(left, values), evaluate(right, values));
 }
 
-function* intervals(cuts) {
+function* comparisons(expr) {
+  const [op, left, right] = expr;
+  if (op === '&&' || op === '||') {
+    yield* comparisons(left);
+    yield* comparisons(right);
+  } else yield expr;
+}
+
+// A comparison with n can change only at n or n + 1. This works for
+// both a threshold on one input and a bound on the returned value.
+function partition({ lo, hi }, thresholds, check) {
+  const cuts = new Set([lo, hi + 1]);
+  for (const n of thresholds) {
+    if (lo < n && n <= hi) cuts.add(n);
+    if (lo <= n && n < hi) cuts.add(n + 1);
+  }
+  const bands = [];
   const sorted = [...cuts].sort((a, b) => a - b);
-  for (let i = 1; i < sorted.length; i++) yield [sorted[i - 1], sorted[i] - 1];
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const value = check(sorted[i]);
+    const end = sorted[i + 1] - 1;
+    if (bands.at(-1)?.value === value) bands.at(-1).hi = end;
+    else bands.push({ lo: sorted[i], hi: end, value });
+  }
+  return bands;
 }
 
 const range = (lo, hi) => lo === hi ? `${lo}` : `${lo}..=${hi}`;
+const label = values => Object.entries(values).map(([k, v]) => `${k}=${v}`).join(', ');
 
-export function plan({ name, input, output, bands }) {
-  const size = bands.at(-1).hi - bands[0].lo + 1;
+function* combinations(inputs, index = 0, values = {}) {
+  if (index === inputs.length) {
+    yield values;
+    return;
+  }
+  const { name, lo, hi } = inputs[index];
+  for (let x = lo; x <= hi; x++) {
+    yield* combinations(inputs, index + 1, { ...values, [name]: x });
+  }
+}
+
+export function parse(text) {
+  const spec = parseContract(text);
+  const { inputs, output, result, expression } = spec;
+  const tests = [...comparisons(expression)];
+  if (!result && inputs.length === 1 && tests.every(([, a, b]) =>
+    a === inputs[0].name && typeof b === 'number')) {
+    const [input] = inputs;
+    const bands = partition(input, tests.map(test => test[2]),
+      x => evaluate(expression, { [input.name]: x }));
+    return { ...spec, bands };
+  }
+
+  const count = inputs.reduce((total, { lo, hi }) => total * (hi - lo + 1), 1);
+  if (count > 10000) throw Error('More than 10000 input combinations. Reduce the input ranges.');
+  const bounds = tests.filter(([, left]) => left === output).map(test => test[2]);
+  function allowedAt(values) {
+    if (!result) return evaluate(expression, values);
+    const thresholds = bounds.map(term => evaluate(term, values));
+    const allowed = partition(result, thresholds,
+      x => evaluate(expression, { ...values, [output]: x })).filter(b => b.value);
+    if (!allowed.length) throw Error(`No permitted ${output} for ${label(values)}`);
+    return allowed.map(({ lo, hi }) => range(lo, hi)).join(' or ');
+  }
+  if (inputs.length === 1) {
+    const [input] = inputs;
+    const points = Array.from({ length: count }, (_, i) => input.lo + i);
+    return { ...spec, bands: partition(input, points, x => allowedAt({ [input.name]: x })) };
+  }
+  const rows = new Map();
+  for (const values of combinations(inputs)) rows.set(label(values), allowedAt(values));
+  return { ...spec, rows };
+}
+
+export function plan({ name, inputs, output, rows, bands }) {
+  if (rows) {
+    return [
+      `${name}: ${rows.size} input combinations`,
+      ...Array.from(rows, ([key, value]) => `${key}: ${output} ${value}`),
+    ].join('\n');
+  }
+  const [input] = inputs;
   return [
-    `${name}: ${size} inputs`,
-    ...bands.map(({ lo, hi, value }) => `${input} ${range(lo, hi)}: ${output} ${value}`),
+    `${name}: ${input.hi - input.lo + 1} inputs`,
+    ...bands.map(({ lo, hi, value }) => `${input.name} ${range(lo, hi)}: ${output} ${value}`),
   ].join('\n');
 }
 
 export function diff(before, after) {
-  const { name, input, output } = before;
-  if (name !== after.name || input !== after.input || output !== after.output) {
-    throw Error('Compare the same contract, input and result');
+  const { name, inputs, output } = before;
+  if (name !== after.name || output !== after.output || !!before.result !== !!after.result ||
+      inputs.length !== after.inputs.length || inputs.some((x, i) => x.name !== after.inputs[i].name)) {
+    throw Error('Compare the same contract, inputs and result');
   }
-  const cuts = new Set();
-  for (const band of [...before.bands, ...after.bands]) {
-    cuts.add(band.lo);
-    cuts.add(band.hi + 1);
-  }
-  const valueAt = (spec, x) =>
-    spec.bands.find(b => b.lo <= x && x <= b.hi)?.value ?? 'outside';
   const changes = [];
-  for (const [lo, hi] of intervals(cuts)) {
-    const old = valueAt(before, lo);
-    const next = valueAt(after, lo);
-    if (old === next) continue;
-    changes.push(`${name}: ${input} ${range(lo, hi)}: ${output} ${old} -> ${next}`);
+  function record(key, old = 'outside', next = 'outside') {
+    if (old !== next) changes.push(`${name}: ${key}: ${output} ${old} -> ${next}`);
+  }
+  if (inputs.length === 1) {
+    const a = before.bands;
+    const b = after.bands;
+    const cuts = new Set([...a, ...b].flatMap(({ lo, hi }) => [lo, hi + 1]));
+    const sorted = [...cuts].sort((x, y) => x - y);
+    let i = 0;
+    let j = 0;
+    for (const [index, lo] of sorted.slice(0, -1).entries()) {
+      while (a[i]?.hi < lo) i++;
+      while (b[j]?.hi < lo) j++;
+      record(`${inputs[0].name} ${range(lo, sorted[index + 1] - 1)}`,
+        a[i]?.lo <= lo ? String(a[i].value) : undefined,
+        b[j]?.lo <= lo ? String(b[j].value) : undefined);
+    }
+  } else {
+    const keys = new Set([...before.rows.keys(), ...after.rows.keys()]);
+    for (const key of keys) record(key, before.rows.get(key), after.rows.get(key));
   }
   return changes.join('\n') || `${name}: no change`;
 }

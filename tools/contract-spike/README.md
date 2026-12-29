@@ -20,6 +20,39 @@ node --test overtime.test.mjs
 The first difference is `hours=38: expected eligible=false, got true`.
 The compiler reads only the contract. The test runner loads the subject.
 
+## Specify more than one permitted result
+
+[withdrawal.contract](withdrawal.contract) permits a partial payment.
+The subject receives the balance and the request, in that order. It returns
+the balance after payment. For a balance of 4 and a request of 3, the
+permitted results are 1, 2 and 3. A balance of 0 permits only 0.
+
+```sh
+node contract.mjs plan withdrawal.contract
+node contract.mjs compile withdrawal.contract --target node-test --bind bank:withdraw > withdrawal.test.mjs
+node --test withdrawal.test.mjs
+```
+
+Repeat the last two commands with `bank:partial` and then `bank:empty`.
+The first two functions pass all 20 input combinations. One pays as much
+as possible. The other pays one unit if funds are available. The third
+function fails at `balance=2, request=1`. It pays more than requested.
+
+To compare policies, prohibit a zero balance after payment when the initial
+balance is 4 and the request is 4:
+
+```sh
+sed '/^}/i\  ensure remaining != 0 || balance != 4' withdrawal.contract > next.contract
+node contract.mjs diff withdrawal.contract next.contract
+```
+
+```text
+withdrawal: balance=4, request=4: remaining 0..=3 -> 1..=3
+```
+
+Only one input pair loses a permitted result. If a pair has no permitted
+result, the compiler reports it before it writes a test or a query.
+
 ## Compare two contracts
 
 ```sh
@@ -53,17 +86,30 @@ and the contract disagree. Supply a function definition without other
 assertions, for example `(define-fun qualifies ((h Int)) Bool (>= h 39))`.
 `sat` gives a counterexample. `unsat` excludes a counterexample for that
 model in the specified range. `unknown` gives no conclusion. Check the
-verdict, not only the process exit code. The query does not establish
+exit code for errors before you read the verdict. The query does not establish
 that a production function implements the model.
 
 ## Contract scope
 
-See [overtime.contract](overtime.contract). A contract has one signed
-32-bit integer input, an inclusive range, and one Boolean result.
-Compare the input with integer constants using `<`, `<=`, `==`, `!=`,
-`>=` or `>`. Join comparisons with `&&` or `||`. `&&` takes precedence.
-The compiler divides the range into intervals with a constant result.
-All targets and the comparison use the same intervals.
+Each `input` declares an inclusive range of signed 32-bit integers.
+The order of declaration is the order of the function arguments.
+Use `expect` for a Boolean result, as in [overtime.contract](overtime.contract).
+Use `result` with a range and one or more `ensure` clauses for an integer.
+The result must be in range and satisfy every clause. Use `i32` for
+integers in Rust and Blood, `number` in Node, and `Int` in Z3.
+
+Compare terms with `<`, `<=`, `==`, `!=`, `>=` or `>`. A term is an
+input or integer constant, or the sum or difference of two such values.
+The check uses wider arithmetic for sums and differences. An integer
+result can occur alone on the left of a comparison. Join comparisons
+with `&&` or `||`. `&&` takes precedence.
+
+The compiler checks up to 10,000 input combinations. For each combination
+it divides the result range at the comparison thresholds. It can thus
+find gaps without trying every possible result. A Boolean contract that
+compares one input directly with constants has no input limit because
+the compiler can divide the input range at those thresholds instead.
+The generated tests still call the subject for each input.
 
 The contract name identifies the behaviour. Links to Rules, Requirements
 and Sources belong in the graph. The experiment does not write graph records.
