@@ -64,6 +64,63 @@ can be negative even though a returned `Balance` cannot. The native tests
 use ordinary integers and check the returned value. They cannot detect a
 subject that interprets an integer in another unit.
 
+## Check what a call does to a ledger
+
+[payout.contract](payout.contract) specifies a payment in full if the
+balance is sufficient. Otherwise the balance stays the same. The contract
+also specifies the ledger entries for each call:
+
+```text
+observe ledger: PositiveMoney[] {
+  ensure ledger.count <= 1
+  ensure ledger.sum == balance - remaining
+}
+```
+
+The sum of an empty list is zero. Each entry must be positive. Thus a
+payment requires one entry, and a refused payment requires none.
+
+```sh
+node contract.mjs compile payout.contract --target node-test \
+  --bind payout:pay --observer ledger:watch > payout.test.mjs
+CONTRACT_EVIDENCE=calls.jsonl node --test payout.test.mjs
+```
+
+Repeat with `payout:duplicate`. Both functions return 0 when the balance
+and request are 1. The second function writes two entries. Its call record
+includes these fields:
+
+```json
+{
+  "inputs": { "balance": 1, "request": 1 },
+  "result": 0,
+  "observations": { "ledger": [1, 1] },
+  "checks": { "remaining": "pass", "ledger": "fail" },
+  "verdict": "fail"
+}
+```
+
+The generated test calls [watch](ledger.mjs) before each synchronous
+call. It calls the returned reader immediately afterwards. The reader
+returns an object with one field per observation. In this example it
+reads only the entries added since `watch` ran. The example assumes
+that no other writer uses the ledger during the call.
+
+An `observe` block can check an integer or a list of integers. A list has
+a unitless `count` and a `sum` in the unit of its entries. Each block can
+refer to its own observation, the inputs and the actual result.
+
+A missing field, a null value or an unavailable reader makes that check
+`inconclusive`. A known failure takes precedence. Both `fail` and
+`inconclusive` stop the test with an error. Set `CONTRACT_EVIDENCE` to
+append a JSON record per call, including the run identifier, call number,
+and sequence step where applicable.
+
+This experiment supports observations with integer results on `node-test`.
+The planner selects inputs from the return conditions. Its analysis does
+not establish that the observation clauses can be satisfied. `diff` and
+the other targets refuse contracts with runtime observations.
+
 ## Plan the verification
 
 `plan` selects the native checks before you bind a function. `compile`
@@ -366,5 +423,5 @@ not limit these contract checks.
 The contract name identifies the behaviour. Links to Rules, Requirements
 and Sources belong in the graph. The experiment does not write graph records.
 
-Run `node --test contract.test.mjs` with `rustc`, `blood` and `z3` on
+Run `node --test contract.test.mjs observations.test.mjs` with `rustc`, `blood` and `z3` on
 `PATH` to exercise all four targets against correct and incorrect subjects.

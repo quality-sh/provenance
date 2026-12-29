@@ -68,7 +68,14 @@ export function parseContract(text, readTypes) {
   const output = identifier();
   if (names.has(output)) throw Error('Input and result must have different names');
 
+  let observation;
   function atom() {
+    if (observation && accept(observation.name)) {
+      if (!observation.list) return observation.name;
+      take('.');
+      return `${observation.name}.${take(/^(count|sum)$/, 'count or sum')}`;
+    }
+    if (observation && accept(output)) return output;
     if (names.has(peek())) return identifier();
     if (/^[a-z]/.test(peek() ?? '')) throw Error(`Unknown input: ${peek()}`);
     return number();
@@ -81,7 +88,7 @@ export function parseContract(text, readTypes) {
   function comparison() {
     // The result can occur only by itself on the left. This makes the
     // possible result intervals exact without searching the result range.
-    const left = relational && accept(output) ? output : term();
+    const left = !observation && relational && accept(output) ? output : term();
     const op = take(/^(?:<=?|>=?|==|!=)$/, 'a comparison');
     return [op, left, term()];
   }
@@ -101,9 +108,32 @@ export function parseContract(text, readTypes) {
   const clauses = [predicate()];
   while (relational && accept('ensure')) clauses.push(predicate());
   const expression = clauses.reduce((a, b) => ['&&', a, b]);
+  const observations = [];
+  while (accept('observe')) {
+    if (!result) throw Error('Runtime observations require an integer result');
+    const key = identifier();
+    if (key === output || names.has(key) || observations.some(o => o.name === key)) {
+      throw Error(`Duplicate observation name: ${key}`);
+    }
+    const domain = range();
+    const list = accept('[');
+    if (list) take(']');
+    observation = { name: key, ...domain, list, clauses: [] };
+    take('{');
+    take('ensure');
+    do {
+      const rule = predicate();
+      if (!rule.flat(Infinity).some(x => x === key || x === `${key}.count` || x === `${key}.sum`)) {
+        throw Error(`An observation check must reference ${key}`);
+      }
+      observation.clauses.push(rule);
+    } while (accept('ensure'));
+    take('}');
+    observations.push(observation);
+  }
   take('}');
   if (peek()) throw Error(`Unexpected token: ${peek()}`);
-  const spec = { name, inputs, output, result, expression, clauses };
+  const spec = { name, inputs, output, result, expression, clauses, observations };
   checkUnits(spec);
   return spec;
 }

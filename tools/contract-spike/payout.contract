@@ -1,0 +1,18 @@
+import "money.types"
+
+type Balance extends Money { maximum 4 }
+type Request extends PositiveMoney { maximum 4 }
+
+contract payout {
+  input balance: Balance
+  input request: Request
+  result remaining: Balance
+
+  ensure balance < request || remaining == balance - request
+  ensure balance >= request || remaining == balance
+
+  observe ledger: PositiveMoney[] {
+    ensure ledger.count <= 1
+    ensure ledger.sum == balance - remaining
+  }
+}

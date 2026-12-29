@@ -1,3 +1,5 @@
+import { instrument } from './observer.mjs';
+
 const smtOperators = { '==': '=', '!=': 'distinct', '&&': 'and', '||': 'or' };
 
 export function render(expr, names, target) {
@@ -89,6 +91,35 @@ assert.equal(actual, expected, \`${point}: expected ${output}=\${expected}, got 
   return lines.join('\n');
 }
 
+function observerSource(spec, binding, observer, selection, args) {
+  const [module, symbol] = observer.split(':');
+  const inputs = spec.inputs.map(x => x.name);
+  const meta = { contract: spec.name, subject: binding, observer, method: selection.method,
+    inputs, output: spec.output };
+  const fields = spec.observations.map(({ clauses, ...field }) => {
+    const keys = [field.name, `${field.name}.count`, `${field.name}.sum`, ...inputs, spec.output];
+    const names = new Map(keys.map(key => [key, `values["${key}"]`]));
+    const checks = clauses.map(expr => {
+      const needsResult = expr.flat(Infinity).includes(spec.output);
+      return `["${render(expr, new Map(), 'text')}", ${needsResult}, values => ${render(expr, names, 'node-test')}]`;
+    });
+    return `{ ...${JSON.stringify(field)}, checks: [${checks.join(', ')}] }`;
+  });
+  return `import { appendFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { ${symbol} as watch } from './${module}.mjs';
+
+${instrument.toString()}
+
+function verifyResult(step, ${args.join(', ')}, actual) {
+${indent(assertions(spec, 'node-test', args, !!selection.sequence))}
+}
+
+const observe = instrument(${JSON.stringify(meta)}, watch, verifyResult, [
+${indent(fields.join(',\n'))}
+], appendFileSync, randomUUID());`;
+}
+
 function sequenceBody(spec, target, subject, helper, sequence, rows, factory) {
   const node = target === 'node-test';
   const rust = target === 'rust-test';
@@ -104,14 +135,19 @@ function sequenceBody(spec, target, subject, helper, sequence, rows, factory) {
     const call = factory ? `apply(${row.join(', ')})` : `${subject}(${inputs.join(', ')})`;
     const next = `state${i + 1}`;
     const binding = node ? `const ${next}` : `let ${next}: i32`;
-    lines.push(`${binding} = ${call}${end}`);
-    lines.push(`${helper}(${i + 1}, ${inputs.join(', ')}, ${next})${end}`);
+    if (spec.observations.length) {
+      lines.push(`${binding} = observe(() => ${call}, [${inputs.join(', ')}], ${i + 1});`);
+    } else {
+      lines.push(`${binding} = ${call}${end}`);
+      lines.push(`${helper}(${i + 1}, ${inputs.join(', ')}, ${next})${end}`);
+    }
     previous = next;
   }
   return lines.join('\n');
 }
 
-function testSource(spec, module, symbol, target, { cases, tests, sequence, sequences }, factory) {
+function testSource(spec, module, symbol, target, selection, factory, observer) {
+  const { cases, tests, sequence, sequences } = selection;
   const { inputs, name, output, result } = spec;
   const node = target === 'node-test';
   const rust = target === 'rust-test';
@@ -121,10 +157,14 @@ function testSource(spec, module, symbol, target, { cases, tests, sequence, sequ
   const call = `${subject}(${args.join(', ')})`;
   const invoke = node ? `const actual = ${call};` : `let actual: ${type} = ${call}${rust ? ';' : ''}`;
   let body = sequence ? assertions(spec, target, args, true) : `${invoke}\n${assertions(spec, target, args)}`;
-  const header = node ? `import assert from 'node:assert/strict';
+  let header = node ? `import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ${symbol} as subject } from './${module}.mjs';`
     : rust ? `#[path = "${module}.rs"]\nmod subject;` : `namespace ${module}`;
+  if (observer) {
+    header += '\n' + observerSource(spec, `${module}:${symbol}`, observer, selection, args);
+    body = `observe(() => ${call}, [${args.join(', ')}]);`;
+  }
   const test = (id, code) => node ? `test('${id}', () => {\n${indent(code)}\n});`
     : rust ? `#[test]\nfn ${id}() {\n${indent(code)}\n}`
     : `test "${id}" {\n${indent(code)}\n}`;
@@ -138,7 +178,7 @@ import { ${symbol} as subject } from './${module}.mjs';`
     if (sequence) {
       const checks = sequences.map((rows, i) => test(`${name}_sequence_${i + 1}`,
         sequenceBody(spec, target, subject, helper, sequence, rows, factory)));
-      return [header, definition, ...checks].join('\n\n');
+      return [header, observer ? '' : definition, ...checks].filter(Boolean).join('\n\n');
     }
     const check = row => `${helper}(${row.join(', ')})${node || rust ? ';' : ''}`;
     const checks = tests
@@ -167,7 +207,7 @@ ${indent(body)}
   return `${header}\n\n${test(id, body)}`;
 }
 
-export function compile(contract, target, binding, selection, factory) {
+export function compile(contract, target, binding, selection, factory, observer) {
   if (!/^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$/.test(binding)) {
     throw Error('Use --bind module:function with lower-case names');
   }
@@ -178,7 +218,7 @@ export function compile(contract, target, binding, selection, factory) {
     const note = method === 'property' ? `; seed ${seed}` : '';
     const coverage = selection.coverage ?? `${calls} of ${contract.count} inputs${note}`;
     return `// ${method}: ${coverage}\n` +
-      testSource(contract, module, symbol, target, selection, factory);
+      testSource(contract, module, symbol, target, selection, factory, observer);
   }
   throw Error('Select --target node-test, rust-test, blood-test or z3');
 }

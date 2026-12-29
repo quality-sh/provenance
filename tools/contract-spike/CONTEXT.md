@@ -24,6 +24,22 @@ The language and verification framework that receive a check for a contract.
 
 The function or model that a check compares with the contract.
 
+## Observation
+
+A fact about one call, such as its result, the entries it added to a
+ledger, or its duration. An empty list is an observation. If the observer
+could not read the list, its contents are unknown.
+
+## Observer
+
+An instrument that measures a call independently of its return value.
+
+## Call record
+
+The inputs, result, observations and check outcomes for one invocation.
+The run and call number identify it even when another call has the same
+inputs and result.
+
 ## Postcondition
 
 A condition on the inputs and the returned result. A result is permitted

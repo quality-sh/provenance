@@ -14,6 +14,7 @@ node contract.mjs compile FILE --target node-test|rust-test|blood-test|z3 --bind
 Native verification options for plan, diff and compile:
   --mode auto|exhaustion|examples|property|scenarios  --budget CALLS (default 256)
   --time-ms MILLISECONDS --case-us MICROSECONDS  --seed INTEGER (default 1)
+  --observer module:function  Measure each call in an observed Node contract
 
 Command sequences for plan and compile:
   --start INPUT=VALUE --steps N  (1 to 16)
@@ -33,6 +34,7 @@ function main() {
     allowPositionals: true,
     options: {
       target: { type: 'string' }, bind: { type: 'string' }, help: { type: 'boolean' },
+      observer: { type: 'string' },
       mode: { type: 'string' }, seed: { type: 'string' }, budget: { type: 'string' },
       'time-ms': { type: 'string' }, 'case-us': { type: 'string' },
       start: { type: 'string' }, steps: { type: 'string' }, factory: { type: 'boolean' },
@@ -40,7 +42,7 @@ function main() {
   });
   const [command, file, other] = positionals;
   if (values.help) return usage;
-  const { target, bind, factory, ...options } = values;
+  const { target, bind, factory, observer, ...options } = values;
   if (factory && (!options.start || !['node-test', 'rust-test'].includes(target))) {
     throw Error('--factory requires a Node or Rust sequence test');
   }
@@ -49,26 +51,39 @@ function main() {
       throw Error('Native test options do not apply to Z3');
     }
     const spec = load(file);
+    if (spec.observations.length && target !== 'node-test') {
+      throw Error(`${target} cannot check runtime observations. Select node-test.`);
+    }
+    if (observer !== undefined && !spec.observations.length) throw Error('No observations declared');
+    if (spec.observations.length && !/^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$/.test(observer)) {
+      throw Error('Runtime observations require --observer module:function');
+    }
     const settings = policy(options);
     if (target === 'z3') {
       const sequence = settings.start && { ...stateInput(spec, settings.start), steps: settings.steps };
       return compile(spec, target, bind, { sequence });
     }
-    return compile(spec, target, bind, select(spec, settings), factory);
+    return compile(spec, target, bind, select(spec, settings), factory, observer);
   }
-  if (target || bind) throw Error(usage);
+  if (target || bind || observer !== undefined) throw Error(usage);
   const settings = policy(options);
   if (command === 'plan' && positionals.length === 2) {
     const spec = load(file);
     const selection = select(spec, settings);
     const summary = selection.sequence ? '' : selection.tests ? `${spec.name}: ${spec.count} input combinations` : plan(spec);
     const types = describeTypes(spec).join('\n');
-    return [summary, types, explain(spec, selection)].filter(Boolean).join('\n\n');
+    const required = spec.observations.map(({ name, type, lo, hi, list }) =>
+      `Runtime observation: ${name}: ${type ?? `${lo}..=${hi}`}${list ? '[]' : ''}`);
+    if (required.length) required.push('Planning and solver analysis cover return values only.');
+    return [summary, types, required.join('\n'), explain(spec, selection)].filter(Boolean).join('\n\n');
   }
   if (command === 'diff' && positionals.length === 3) {
     if (settings.start) throw Error('diff compares single calls. Use plan to compare sequences.');
     const before = load(file);
     const after = load(other);
+    if (before.observations.length || after.observations.length) {
+      throw Error('diff cannot compare runtime observations');
+    }
     return diff(before, after) + coverageChange(before, after, settings);
   }
   throw Error(usage);

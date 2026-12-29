@@ -39,7 +39,7 @@ export function sameUnit(context, a, b) {
 
 // Literals take the unit of the other operand. A unitless variable does not.
 // Intermediate arithmetic can go outside the domain of either operand.
-export function checkUnits({ inputs, output, result, expression }) {
+export function checkUnits({ inputs, output, result, expression, observations }) {
   const units = new Map(inputs.map(x => [x.name, x.unit ?? '']));
   if (result) units.set(output, result.unit ?? '');
   function visit(expr) {
@@ -53,6 +53,11 @@ export function checkUnits({ inputs, output, result, expression }) {
     return a ?? b;
   }
   visit(expression);
+  for (const { name, unit, list, clauses } of observations) {
+    if (list) units.set(`${name}.count`, '');
+    units.set(list ? `${name}.sum` : name, unit ?? '');
+    clauses.forEach(visit);
+  }
 }
 
 export function describeTypes({ inputs, result, output }) {
