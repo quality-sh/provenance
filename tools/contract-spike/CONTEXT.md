@@ -24,6 +24,16 @@ Several results can be permitted for the same inputs.
 The method and the inputs selected to check a subject within a budget.
 A plan describes intended coverage. A run records what happened.
 
+## Scenario
+
+A named input, the results the contract permits for that input, and
+the reason to check it. One input can serve several purposes.
+
+## Independent violation
+
+An input and result that violate one condition and satisfy all the others.
+The result illustrates what that condition excludes.
+
 ## Difference witness
 
 An input and result that one contract permits and the other excludes

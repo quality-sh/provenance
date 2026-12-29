@@ -42,6 +42,7 @@ The time estimate limits the number of calls. It does not stop a running test.
 | `--mode auto` | Select `exhaustion` if all inputs fit. Otherwise select `property`. |
 | `--mode exhaustion` | Require all inputs. Refuse to generate a smaller test if they exceed the budget. |
 | `--mode examples` | Select distinct boundary cases up to the limit. |
+| `--mode scenarios` | Use Z3 to find inputs that show the effect of each condition. Generate a separate test for each distinct input. |
 | `--mode property` | Start with boundary cases. Add distinct generated inputs to check the same predicate. |
 | `--seed N` | Select a repeatable sample. Use a positive 32-bit integer. The default is 1. |
 
@@ -50,11 +51,51 @@ For sums and differences the planner varies one input at a time with
 the others at their endpoints. It also tries equal and adjacent values
 in overlapping input ranges. These examples need not cover every branch.
 
-Node, Rust and Blood use the same inputs in the same order. The compiler
+Node, Rust and Blood use the same inputs. The compiler
 puts the sample in the generated test. Change the seed and compile again
 for a different sample. There is no runtime shrinking. Sample plans have
 a limit of 10,000 stored cases. The plan reports the actual number selected.
 Only a test run can tell you how many calls completed.
+
+## Generate scenarios from the contract
+
+Put `z3` on `PATH` to plan or compile scenarios. The generated tests need
+only the native test runner and the subject.
+
+```sh
+node contract.mjs plan withdrawal.contract --mode scenarios
+node contract.mjs compile withdrawal.contract --mode scenarios \
+  --target node-test --bind bank:empty > withdrawal.test.mjs
+node --test withdrawal.test.mjs
+```
+
+For each `ensure` clause and the result range, the compiler asks:
+Which input and result violate only this condition? For example:
+
+```text
+balance=2, request=1 -> remaining=1
+  ensure_2: (remaining >= (balance - request)) rejects remaining=0
+```
+
+`withdrawal_ensure_2` calls `empty(2, 1)`. The function returns 0 and
+the test fails. The other conditions permit 0 for this input. If no
+signed 32-bit result can violate a condition alone, the plan reports
+`no independent violation`. This conclusion applies to the contract.
+
+The compiler also looks for inputs with two permitted results.
+For `balance=2, request=2`, `withdraw` returns 0 and `partial` returns 1.
+Both pass. Each test checks the full contract against the actual result.
+
+For a Boolean expression, the compiler looks for a pair of inputs for
+each comparison. The decision changes and all the other comparisons
+keep their truth values. For overtime, 38 and 39 hours form a pair.
+If no pair exists for any comparison, the compiler gives an example
+of each reachable outcome.
+
+One test can serve several purposes. The compiler combines their names
+and lists the reasons above the test. It refuses a budget that cannot
+fit all the distinct inputs. The scenarios exercise individual calls.
+They do not establish that the subject is correct for all inputs.
 
 ## Try a trillion input pairs
 
@@ -147,7 +188,8 @@ names that are valid in the target language.
 | `blood-test` | A Blood package has `fn qualifies(h: i32) -> bool` in `namespace payroll` | Save as `contract_tests.blood`. Run `blood test --engine vm`. |
 | `z3` | `payroll.smt2` defines `qualifies` from `Int` to `Bool` | `z3 -model check.smt2` |
 
-The first three targets try the planned inputs until a check fails.
+The first three targets run the planned checks. In scenario mode the
+runner reports each test separately.
 The separate `z3` target takes no native test options.
 The Z3 query asks for an input where the model
 and the contract disagree. Supply a function definition without other

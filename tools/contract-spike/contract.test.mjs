@@ -25,8 +25,8 @@ function project(t, original = overtime, binding = 'payroll:qualifies') {
     assert.equal(result.status, status, result.stdout + result.stderr);
     return result.stdout + result.stderr;
   }
-  const compile = (target, subject = binding) =>
-    run(process.execPath, [cli, 'compile', 'old.contract', '--target', target, '--bind', subject]);
+  const compile = (target, subject = binding, ...options) =>
+    run(process.execPath, [cli, 'compile', 'old.contract', '--target', target, '--bind', subject, ...options]);
   const diff = next => {
     write('new.contract', next);
     return run(process.execPath, [cli, 'diff', 'old.contract', 'new.contract']);
@@ -327,4 +327,75 @@ test('all native targets use the bounded plan and catch a bug at equal amounts',
     run('blood', ['test', '--engine', 'vm'], 1),
   ];
   for (const result of results) assert.match(result, /balance=(\d+), request=\1:/);
+});
+
+test('scenarios explain isolated violations and preserve a choice across a trillion pairs', t => {
+  const { run } = project(t, large);
+  const plan = run(process.execPath, [cli, 'plan', 'old.contract', '--mode', 'scenarios']);
+  assert.match(plan, /scenarios, 4 of 1000001000000 inputs/);
+  assert.match(plan, /balance=0, request=1.*remaining=0\n.*range.*rejects remaining=-1\n.*ensure_1.*rejects remaining=1/);
+  assert.match(plan, /balance=2, request=1.*remaining=1\n.*ensure_2.*remaining >= .*balance - request.*rejects remaining=0/);
+  assert.match(plan, /balance=1, request=1.*remaining=0\n.*ensure_3.*rejects remaining=1/);
+  assert.match(plan, /balance=2, request=2.*remaining=0\.\.=1\n.*choice/);
+});
+
+test('a redundant clause has no independent violation; a disjoint result set stays disjoint', t => {
+  const { run } = project(t, `contract gap {
+    input x: -2..=0
+    result y: -1..=1
+    ensure y != 0 && y >= x
+    ensure y >= -1
+  }`);
+  const plan = run(process.execPath, [cli, 'plan', 'old.contract', '--mode', 'scenarios']);
+  assert.match(plan, /x=-2.*y=-1 or 1/);
+  assert.match(plan, /ensure_2.*no independent violation/);
+  assert.doesNotMatch(plan, /ensure_3/);
+});
+
+test('Boolean scenarios isolate comparisons, reuse shared inputs and require the whole pair', t => {
+  const { run, write, compile } = project(t, `contract access {
+    input age: 0..=100
+    input member: 0..=1
+    expect allowed = age >= 18 && member == 1
+  }`);
+  const args = [cli, 'plan', 'old.contract', '--mode', 'scenarios'];
+  const plan = run(process.execPath, args);
+  assert.match(plan, /scenarios, 3 of 202 inputs/);
+  assert.match(plan, /age=17, member=1.*allowed=false/);
+  assert.match(plan, /age=18, member=1.*allowed=true/);
+  assert.match(plan, /age=18, member=0.*allowed=false/);
+  assert.match(run(process.execPath, [...args, '--budget', '2'], 1), /3 calls.*2/);
+  write('check.test.mjs', compile('node-test', 'site:allowed', '--mode', 'scenarios'));
+  write('site.mjs', 'export const allowed = age => age >= 18;');
+  assert.match(run(process.execPath, ['--test', 'check.test.mjs'], 1), /age=18, member=0: expected allowed=false/);
+});
+
+test('dependent comparisons still give runnable examples of both outcomes', t => {
+  const { run } = project(t, overtime.replace('hours > 38', 'hours > 38 && hours >= 39'));
+  const plan = run(process.execPath, [cli, 'plan', 'old.contract', '--mode', 'scenarios']);
+  assert.match(plan, /no independent pair/);
+  assert.match(plan, /eligible=true/);
+  assert.match(plan, /eligible=false/);
+});
+
+test('named withdrawal scenarios allow both payment policies and detect overpayment on each target', t => {
+  const { run, write, compile } = project(t, withdrawal);
+  const checks = (target, fn) => compile(target, `bank:${fn}`, '--mode', 'scenarios');
+  write('bank.mjs', readFileSync(new URL('bank.mjs', import.meta.url), 'utf8'));
+  for (const fn of ['withdraw', 'partial', 'empty']) {
+    write('check.test.mjs', checks('node-test', fn));
+    const output = run(process.execPath, ['--test', 'check.test.mjs'], fn === 'empty' ? 1 : 0);
+    assert.match(output, fn === 'empty' ? /not ok \d+ - withdrawal_ensure_2/ : /# pass 4/);
+  }
+  const fn = 'pub fn empty(b: i32, r: i32) -> i32 { b - b + r - r }';
+  write('bank.rs', fn);
+  write('check.rs', checks('rust-test', 'empty'));
+  run('rustc', ['--test', 'check.rs', '-o', 'check']);
+  write('package.blood', 'Package { name: "bank" }');
+  write('lib.blood', `namespace bank\n${fn}`);
+  write('contract_tests.blood', checks('blood-test', 'empty'));
+  for (const output of [run('./check', [], 101), run('blood', ['test', '--engine', 'vm'], 1)]) {
+    assert.match(output, /withdrawal_ensure_2/);
+    assert.match(output, /balance=2, request=1: remaining=0/);
+  }
 });

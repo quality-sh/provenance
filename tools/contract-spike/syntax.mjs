@@ -77,9 +77,10 @@ export function parseContract(text) {
 
   const result = relational ? range() : null;
   take(relational ? 'ensure' : '=');
-  let expression = predicate();
-  while (relational && accept('ensure')) expression = ['&&', expression, predicate()];
+  const clauses = [predicate()];
+  while (relational && accept('ensure')) clauses.push(predicate());
+  const expression = clauses.reduce((a, b) => ['&&', a, b]);
   take('}');
   if (at !== tokens.length) throw Error(`Unexpected token: ${tokens[at]}`);
-  return { name, inputs, output, result, expression };
+  return { name, inputs, output, result, expression, clauses };
 }

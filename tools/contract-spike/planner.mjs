@@ -1,4 +1,5 @@
 import { comparisons, evaluate } from './domain.mjs';
+import { scenarios } from './scenarios.mjs';
 
 function positive(text, flag) {
   if (!/^[1-9]\d*$/.test(text) || !Number.isSafeInteger(Number(text))) {
@@ -9,8 +10,8 @@ function positive(text, flag) {
 
 export function policy(options) {
   const mode = options.mode ?? 'auto';
-  if (!['auto', 'examples', 'property', 'exhaustion'].includes(mode)) {
-    throw Error('Select --mode auto, examples, property or exhaustion');
+  if (!['auto', 'examples', 'property', 'exhaustion', 'scenarios'].includes(mode)) {
+    throw Error('Select --mode auto, examples, property, exhaustion or scenarios');
   }
   const seed = positive(options.seed ?? '1', 'seed');
   if (seed > 0xffffffff) throw Error('--seed must fit in 32 bits');
@@ -95,6 +96,7 @@ export function select(spec, { mode, budget, seed, reason }) {
   const method = mode === 'auto' ? (fits ? 'exhaustion' : 'property') : mode;
   const why = mode === 'auto' ? `${fits ? 'within' : 'above'} budget` : 'explicit mode';
   const plan = { method, seed, reason: `${why} (${reason})` };
+  if (method === 'scenarios') return { ...plan, ...scenarios(spec, budget) };
   if (method === 'exhaustion') return { ...plan, calls: Number(spec.count) };
   const sample = corpus(spec, fits ? Number(spec.count) : budget, method, seed);
   return { ...plan, ...sample, calls: sample.cases.length };
@@ -106,6 +108,9 @@ export function explain(spec, selection) {
   if (boundary) lines.push(`${boundary} boundary cases` +
     (method === 'property' ? `, ${calls - boundary} generated cases (seed ${seed})` : ''));
   lines.push(calls < spec.count ? 'Partial coverage. Untested inputs remain.' : 'Full input coverage planned.');
+  if (selection.tests) {
+    lines.push('', ...selection.tests.map(t => t.description), ...selection.notes);
+  }
   return lines.join('\n');
 }
 

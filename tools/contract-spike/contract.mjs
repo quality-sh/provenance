@@ -9,7 +9,7 @@ node contract.mjs diff BEFORE AFTER
 node contract.mjs compile FILE --target node-test|rust-test|blood-test|z3 --bind module:function
 
 Native verification options for plan, diff and compile:
-  --mode auto|exhaustion|examples|property  --budget CALLS (default 256)
+  --mode auto|exhaustion|examples|property|scenarios  --budget CALLS (default 256)
   --time-ms MILLISECONDS --case-us MICROSECONDS  --seed INTEGER (default 1)`;
 
 function load(path) {
@@ -41,7 +41,9 @@ function main() {
   const settings = policy(options);
   if (command === 'plan' && positionals.length === 2) {
     const spec = load(file);
-    return `${plan(spec)}\n\n${explain(spec, select(spec, settings))}`;
+    const selection = select(spec, settings);
+    const summary = selection.tests ? `${spec.name}: ${spec.count} input combinations` : plan(spec);
+    return `${summary}\n\n${explain(spec, selection)}`;
   }
   if (command === 'diff' && positionals.length === 3) {
     const before = load(file);

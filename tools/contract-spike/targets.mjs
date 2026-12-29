@@ -15,15 +15,11 @@ export function render(expr, names, target) {
   return `(${a} ${op} ${b})`;
 }
 
-export function conditions({ output, result, expression }) {
+export function conditions({ output, result, expression, clauses }) {
   if (!result) return [['==', output, expression]];
   // Result bounds are obligations, never assumptions on the subject.
   const inRange = ['&&', ['>=', output, result.lo], ['<=', output, result.hi]];
-  function split(expr) {
-    if (expr[0] !== '&&') return [expr];
-    return [...split(expr[1]), ...split(expr[2])];
-  }
-  return [inRange, ...split(expression)];
+  return [inRange, ...clauses];
 }
 
 function z3(spec, module, symbol) {
@@ -77,7 +73,7 @@ assert.equal(actual, expected, \`${point}: expected ${output}=\${expected}, got 
   return lines.join('\n');
 }
 
-function testSource(spec, module, symbol, target, cases) {
+function testSource(spec, module, symbol, target, { cases, tests }) {
   const { inputs, name, output, result } = spec;
   const node = target === 'node-test';
   const rust = target === 'rust-test';
@@ -88,20 +84,25 @@ function testSource(spec, module, symbol, target, cases) {
     : rust ? `let actual: ${type} = subject::${symbol}${call};`
     : `let actual: ${type} = ${module}.${symbol}${call}`;
   let body = `${invoke}\n${assertions(spec, target, args)}`;
+  const header = node ? `import assert from 'node:assert/strict';
+import test from 'node:test';
+import { ${symbol} as subject } from './${module}.mjs';`
+    : rust ? `#[path = "${module}.rs"]\nmod subject;` : `namespace ${module}`;
+  const test = (id, code) => node ? `test('${id}', () => {\n${indent(code)}\n});`
+    : rust ? `#[test]\nfn ${id}() {\n${indent(code)}\n}`
+    : `test "${id}" {\n${indent(code)}\n}`;
+  if (tests || (cases && !node && !rust)) {
+    const helper = `check_${name}_case`;
+    const params = args.map(x => node ? x : `${x}: i32`).join(', ');
+    const signature = node ? `function ${helper}(${params})` : rust ? `fn ${helper}(${params})`
+      : `priv fn ${helper}(${params}) needs { std.test.Asserts }`;
+    const check = row => `${helper}(${row.join(', ')})${node || rust ? ';' : ''}`;
+    const checks = tests
+      ? tests.map(t => `// ${t.description.replaceAll('\n', '\n// ')}\n${test(t.name, check(t.row))}`)
+      : [test(`contract ${name}`, cases.map(check).join('\n'))];
+    return [header, `${signature} {\n${indent(body)}\n}`, ...checks].join('\n\n');
+  }
   if (cases) {
-    if (!node && !rust) {
-      const helper = `check_${name}_case`;
-      const params = args.map(x => `${x}: i32`).join(', ');
-      return `namespace ${module}
-
-priv fn ${helper}(${params}) needs { std.test.Asserts } {
-${indent(body)}
-}
-
-test "contract ${name}" {
-${cases.map(row => `    ${helper}(${row.join(', ')})`).join('\n')}
-}`;
-    }
     const data = cases.map(row => `    [${row.join(', ')}],`).join('\n');
     const pattern = `[${args.join(', ')}]`;
     const head = node ? `for (const ${pattern} of` : `for ${pattern} in`;
@@ -118,25 +119,8 @@ ${indent(body)}
     continue(${x} + 1)
 }`;
   }
-  if (node) return `import assert from 'node:assert/strict';
-import test from 'node:test';
-import { ${symbol} as subject } from './${module}.mjs';
-
-test('${name}: ${output}', () => {
-${indent(body)}
-});`;
-  if (rust) return `#[path = "${module}.rs"]
-mod subject;
-
-#[test]
-fn contract_${name}() {
-${indent(body)}
-}`;
-  return `namespace ${module}
-
-test "contract ${name}" {
-${indent(body)}
-}`;
+  const id = node ? `${name}: ${output}` : rust ? `contract_${name}` : `contract ${name}`;
+  return `${header}\n\n${test(id, body)}`;
 }
 
 export function compile(contract, target, binding, selection) {
@@ -146,10 +130,10 @@ export function compile(contract, target, binding, selection) {
   const [module, symbol] = binding.split(':');
   if (target === 'z3') return z3(contract, module, symbol);
   if (['node-test', 'rust-test', 'blood-test'].includes(target)) {
-    const { method, calls, seed, cases } = selection;
+    const { method, calls, seed } = selection;
     const note = method === 'property' ? `; seed ${seed}` : '';
     return `// ${method}: ${calls} of ${contract.count} inputs${note}\n` +
-      testSource(contract, module, symbol, target, cases);
+      testSource(contract, module, symbol, target, selection);
   }
   throw Error('Select --target node-test, rust-test, blood-test or z3');
 }

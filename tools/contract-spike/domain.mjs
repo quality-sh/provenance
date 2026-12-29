@@ -44,7 +44,7 @@ function partition({ lo, hi }, thresholds, check) {
 }
 
 const range = (lo, hi) => lo === hi ? `${lo}` : `${lo}..=${hi}`;
-const label = values => Object.entries(values).map(([k, v]) => `${k}=${v}`).join(', ');
+export const label = values => Object.entries(values).map(([k, v]) => `${k}=${v}`).join(', ');
 
 function* combinations(inputs, index = 0, values = {}) {
   if (index === inputs.length) {
@@ -57,9 +57,19 @@ function* combinations(inputs, index = 0, values = {}) {
   }
 }
 
+export function allowedAt({ expression, result, output }, values) {
+  if (!result) return evaluate(expression, values);
+  const thresholds = [...comparisons(expression)]
+    .filter(([, left]) => left === output).map(test => evaluate(test[2], values));
+  const allowed = partition(result, thresholds,
+    x => evaluate(expression, { ...values, [output]: x })).filter(b => b.value);
+  if (!allowed.length) throw Error(`No permitted ${output} for ${label(values)}`);
+  return allowed.map(({ lo, hi }) => range(lo, hi)).join(' or ');
+}
+
 export function parse(text) {
   const spec = parseContract(text);
-  const { inputs, output, result, expression } = spec;
+  const { inputs, result, expression } = spec;
   spec.count = inputs.reduce((total, { lo, hi }) => total * BigInt(hi - lo + 1), 1n);
   const tests = [...comparisons(expression)];
   if (!result && inputs.length === 1 && tests.every(([, a, b]) =>
@@ -74,22 +84,13 @@ export function parse(text) {
     if (result) checkTotality(spec);
     return { ...spec, symbolic: true };
   }
-  const bounds = tests.filter(([, left]) => left === output).map(test => test[2]);
-  function allowedAt(values) {
-    if (!result) return evaluate(expression, values);
-    const thresholds = bounds.map(term => evaluate(term, values));
-    const allowed = partition(result, thresholds,
-      x => evaluate(expression, { ...values, [output]: x })).filter(b => b.value);
-    if (!allowed.length) throw Error(`No permitted ${output} for ${label(values)}`);
-    return allowed.map(({ lo, hi }) => range(lo, hi)).join(' or ');
-  }
   if (inputs.length === 1) {
     const [input] = inputs;
     const points = Array.from({ length: Number(spec.count) }, (_, i) => input.lo + i);
-    return { ...spec, bands: partition(input, points, x => allowedAt({ [input.name]: x })) };
+    return { ...spec, bands: partition(input, points, x => allowedAt(spec, { [input.name]: x })) };
   }
   const rows = new Map();
-  for (const values of combinations(inputs)) rows.set(label(values), allowedAt(values));
+  for (const values of combinations(inputs)) rows.set(label(values), allowedAt(spec, values));
   return { ...spec, rows };
 }
 
