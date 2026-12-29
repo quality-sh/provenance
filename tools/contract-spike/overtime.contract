@@ -1,0 +1,4 @@
+contract overtime {
+  input hours: 0..=168
+  expect eligible = hours > 38
+}
