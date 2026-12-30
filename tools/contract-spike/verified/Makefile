@@ -2,8 +2,8 @@ export LEAN_PATH := build
 export PATH := $(CURDIR)/build/lean/bin:$(PATH)
 LEAN := lean -DwarningAsError=true
 
-.PHONY: generate test
-generate: build/generate
+.PHONY: generate verify test
+generate: verify build/generate
 	@rm -rf staging
 	@mkdir staging
 	@build/generate
@@ -14,9 +14,16 @@ generate: build/generate
 	@rm -rf generated
 	@mv -f staging generated
 
-build/generate: Verified.lean Language.lean LeanTarget.lean Generate.lean lean-toolchain Makefile
+verify: build/Language.olean
+	@$(LEAN) -o build/Intent.olean Intent.lean
+
+build/Language.olean: Verified.lean Language.lean lean-toolchain Makefile
 	@mkdir -p build
-	@set -e; for name in Verified Language LeanTarget Generate; do \
+	@$(LEAN) -o build/Verified.olean -c build/Verified.c Verified.lean
+	@$(LEAN) -o $@ -c build/Language.c Language.lean
+
+build/generate: build/Language.olean LeanTarget.lean Generate.lean
+	@set -e; for name in LeanTarget Generate; do \
 	  $(LEAN) -o "build/$$name.olean" -c "build/$$name.c" "$$name.lean"; \
 	done
 	@leanc -O2 -o $@ build/Verified.c build/Language.c build/LeanTarget.c build/Generate.c

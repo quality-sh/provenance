@@ -2,6 +2,7 @@
 import Settlement
 import Dispatch
 import Inventory
+import Intent
 
 open Settlement
 
@@ -30,4 +31,5 @@ example (e : Verified.Env) :
 #print axioms Verified.compile_correct
 #print axioms Settlement.correct
 #print axioms Dispatch.correct
+#print axioms Intent.model_exact
 #print axioms recipient_credit

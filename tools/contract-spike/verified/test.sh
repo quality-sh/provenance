@@ -51,6 +51,24 @@ reject 's/amount > 0/amount > 0 nonsense/' 'invalid expression'
 reject 's/amount : Cents/amount : Cents\n  fact conserve : Cents/' 'reserved name'
 rm -f models/Broken.domain
 
+# Reverse the same operation in the meaning and in the compiler. Their
+# agreement still holds. The independent law must fail without any models.
+mv -f models saved-models
+mv -f generated saved-output
+make verify
+cp -f Verified.lean original
+sed -i '/^  | .decrease n =>/s/\.before n/.swap n/g
+        /^  | .decrease n =>/s/\.after n/.before n/g
+        /^  | .decrease n =>/s/\.swap n/.after n/g' Verified.lean
+if make verify > errors 2>&1; then
+  echo 'The build accepted a reversed decrease.' >&2
+  exit 1
+fi
+grep -q 'Intent.lean:.*error:' errors || { cat errors; exit 1; }
+cp -f original Verified.lean
+mv -f saved-models models
+mv -f saved-output generated
+
 sed -i 's/"  rfl"/"  sorry"/' LeanTarget.lean
 if make > errors 2>&1; then
   echo 'The build accepted an unfinished proof.' >&2

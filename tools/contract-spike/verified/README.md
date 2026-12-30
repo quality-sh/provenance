@@ -44,12 +44,26 @@ different syntax and a wider set of operations.
 
 ## What Lean checks
 
+Run `make verify` to check the language and compiler proofs. This step
+needs no user declarations or generated checkers. The default build
+requires these proofs before it runs the generator.
+
 [Verified.lean](Verified.lean) defines the meaning of the laws separately
 from the code that checks them. `compile_correct` proves both directions
 for every model and every assignment of natural numbers. The compiled
 check accepts exactly when all of the model's laws hold. For example,
 `net_correct` proves that the sum of signed changes equals the difference
 between the two totals for a list of any length.
+
+[Intent.lean](Intent.lean) gives an independent mathematical account of
+the laws. For example, a decrease of `x` means that the final value plus
+`x` equals the initial value. `model_exact` proves that the compiled
+check accepts exactly the assignments that meet these relationships.
+The test reverses the subtraction for a decrease in both the compiler
+and the definition of meaning. They still agree, but `make verify`
+rejects the change.
+
+## What each generated file checks
 
 [Language.lean](Language.lean) defines the interpretation of source text.
 [LeanTarget.lean](LeanTarget.lean) emits a specialized function and a
