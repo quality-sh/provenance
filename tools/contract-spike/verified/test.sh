@@ -16,7 +16,7 @@ domain Inventory {
 }
 END
 make
-PROVENANCE_CI_LOCAL=1 cargo test --manifest-path coverage/Cargo.toml
+PROVENANCE_CI_LOCAL=1 cargo test --manifest-path coverage/Cargo.toml --target-dir build/target
 export LEAN_PATH=build:generated
 lean Test.lean > axioms || { cat axioms; exit 1; }
 cat axioms
@@ -54,15 +54,23 @@ reject 's/amount > 0/amount > 0 nonsense/' 'invalid expression'
 reject 's/amount : Cents/amount : Cents\n  fact conserve : Cents/' 'reserved name'
 rm -f models/Broken.domain
 
-sed 's/set verified  *: Rule/set verified : Person/' models/BindingCoverage.domain > models/BindingCoverage.tmp
-mv -f models/BindingCoverage.domain saved-domain
-mv -f models/BindingCoverage.tmp models/BindingCoverage.domain
-if make > errors 2>&1; then
-  echo 'The build accepted a union of different entity types.' >&2
-  exit 1
-fi
-grep -q 'incompatible sets' errors || { cat errors; exit 1; }
-mv -f saved-domain models/BindingCoverage.domain
+reject_coverage() {
+  sed "$1" models/BindingCoverage.domain > models/Broken.domain
+  sed -i 's/domain BindingCoverage/domain Broken/' models/Broken.domain
+  if make > errors 2>&1; then
+    echo "The build accepted a defective coverage model: $1" >&2
+    exit 1
+  fi
+  grep -Fq "$2" errors || { cat errors; exit 1; }
+  test ! -f generated/Broken.rs
+}
+reject_coverage 's/: Rule.id/: Missing.id/' 'unknown identity: Missing.id'
+reject_coverage 's/where status = active/where status = actve/' 'unknown value: actve'
+reject_coverage 's/where role = verification/where status = active/' 'unknown field: Binding.status'
+reject_coverage 's/draft | review/draft | draft/' 'duplicate value: draft'
+reject_coverage '/relation Binding/i\  entity Person {\n    key id\n    status : active | retired\n  }
+s/set unverified  *: Rule.id/set unverified : Person.id/' 'incompatible sets'
+rm -f models/Broken.domain
 
 # Run the system proofs with no user declarations or generated modules.
 mv -f models saved-models

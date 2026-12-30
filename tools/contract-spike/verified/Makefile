@@ -1,7 +1,6 @@
 export LEAN_PATH := build
 export PATH := $(CURDIR)/build/lean/bin:$(PATH)
 LEAN := lean -DwarningAsError=true
-export CARGO_TARGET_DIR := $(CURDIR)/build/target
 
 .PHONY: generate verify test dogfood
 generate: verify build/generate
@@ -41,4 +40,4 @@ test:
 	@sh test.sh
 
 dogfood: generate
-	@PROVENANCE_CI_LOCAL=1 cargo run --quiet --manifest-path coverage/Cargo.toml
+	@PROVENANCE_CI_LOCAL=1 cargo run --quiet --manifest-path coverage/Cargo.toml --target-dir build/target

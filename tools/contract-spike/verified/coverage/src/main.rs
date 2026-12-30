@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,12 +8,10 @@ use serde::Deserialize;
 
 #[path = "../../generated/BindingCoverage.rs"]
 mod model;
-use model::{check, Observations};
+use model::{check, row_binding, row_rule, Observations};
 
 #[cfg(test)]
 mod tests;
-
-type Rules = BTreeMap<String, String>;
 
 #[derive(Deserialize)]
 struct Page {
@@ -57,41 +54,39 @@ struct Finding {
     message: String,
 }
 
-fn project(rules: Rules, report: Report) -> Result<Observations> {
+fn project(rules: Vec<row_rule::Row>, report: Report) -> Result<Observations> {
     ensure!(
         !rules.is_empty() && report.files_scanned > 0,
         "Empty graph or scan"
     );
+    use row_binding::Role::{Implementation, Verification};
+    let sites = report
+        .bindings
+        .into_iter()
+        .chain(report.annotations)
+        .map(|site| row_binding::Row {
+            rule: row_rule::Id(site.rule_id),
+            role: if site.verification.is_some() {
+                Verification
+            } else {
+                Implementation
+            },
+        });
+    let typed = report
+        .verification_bindings
+        .into_iter()
+        .map(|b| row_binding::Row {
+            rule: row_rule::Id(b.rule_id),
+            role: Verification,
+        });
     let mut sets = Observations {
-        set_known: rules.keys().cloned().collect(),
-        set_active: Default::default(),
-        set_inactive: Default::default(),
-        set_implemented: Default::default(),
-        set_verified: report
-            .verification_bindings
-            .into_iter()
-            .map(|b| b.rule_id)
-            .collect(),
+        rows_rule: rules,
+        rows_binding: sites.chain(typed).collect(),
         set_unimplemented: Default::default(),
         set_unverified: Default::default(),
         set_inactive_bindings: Default::default(),
         set_unknown_bindings: Default::default(),
     };
-    for (id, status) in rules {
-        match status.as_str() {
-            "active" => sets.set_active.insert(id),
-            "deprecated" | "archived" => sets.set_inactive.insert(id),
-            "draft" | "review" => continue,
-            _ => bail!("Unknown Rule status: {status}"),
-        };
-    }
-    for site in report.bindings.into_iter().chain(report.annotations) {
-        if site.verification.is_some() {
-            sets.set_verified.insert(site.rule_id);
-        } else {
-            sets.set_implemented.insert(site.rule_id);
-        }
-    }
     // Read the reported findings independently of the sites and Rule status.
     for Finding {
         rule_id: id,
@@ -109,7 +104,7 @@ fn project(rules: Rules, report: Report) -> Result<Observations> {
         } else {
             bail!("Unclassified finding: {message}");
         };
-        set.insert(id);
+        set.insert(row_rule::Id(id));
     }
     Ok(sets)
 }
@@ -136,8 +131,8 @@ impl Provenance {
         Ok(output.stdout)
     }
 
-    fn rules(&self) -> Result<Rules> {
-        let mut rules = Rules::new();
+    fn rules(&self) -> Result<Vec<row_rule::Row>> {
+        let mut rules = Vec::new();
         let mut cursor = None;
         loop {
             let mut args = vec![
@@ -158,11 +153,10 @@ impl Provenance {
             }
             let page: Page = serde_json::from_slice(&self.run(&args)?)?;
             for rule in page.nodes {
-                ensure!(
-                    rules.insert(rule.id.clone(), rule.status).is_none(),
-                    "Repeated Rule in search: {}",
-                    rule.id
-                );
+                rules.push(row_rule::Row {
+                    id: row_rule::Id(rule.id),
+                    status: rule.status.parse().map_err(anyhow::Error::msg)?,
+                });
             }
             if !page.has_more {
                 return Ok(rules);
@@ -222,15 +216,15 @@ fn main() -> Result<()> {
     );
     let sets = project(rules, report)?;
     println!(
-        "{} Rules, {} active",
-        sets.set_known.len(),
-        sets.set_active.len()
+        "{} Rules, {} bindings",
+        sets.rows_rule.len(),
+        sets.rows_binding.len()
     );
     println!("  unimplemented: {}", sets.set_unimplemented.len());
     println!("  unverified: {}", sets.set_unverified.len());
     println!("  inactiveBindings: {}", sets.set_inactive_bindings.len());
     println!("  unknownBindings: {}", sets.set_unknown_bindings.len());
-    let differences = check(&sets);
+    let differences = check(&sets).map_err(anyhow::Error::msg)?;
     for (law, kind, id) in &differences {
         println!("  {law}: {kind} {id}");
     }

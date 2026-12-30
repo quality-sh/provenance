@@ -26,6 +26,16 @@ law requires a quantity to stay constant across each change.
 A name that distinguishes one entity from another of the same kind.
 Two accounts with the same balance can have different identities.
 
+## Entity key
+
+The field that distinguishes each entity of one kind in an observation.
+Two Rules in one scope cannot have the same key.
+
+## Identity reference
+
+An identity that a relationship names. A reference can name an entity
+that is absent. For example, a binding can cite an unknown Rule.
+
 ## Fixed fact
 
 A fact that applies to a whole history. For example, the intended

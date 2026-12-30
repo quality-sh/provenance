@@ -1,16 +1,25 @@
 domain BindingCoverage {
-  set known    : Rule
-  set active   : Rule
-  set inactive : Rule
+  entity Rule {
+    key id
+    status : draft | review | active | deprecated | archived
+  }
 
-  set implemented : Rule
-  set verified    : Rule
+  relation Binding {
+    rule : Rule.id
+    role : implementation | verification
+  }
 
-  set unimplemented    : Rule
-  set unverified       : Rule
-  set inactiveBindings : Rule
-  set unknownBindings  : Rule
+  set unimplemented    : Rule.id
+  set unverified       : Rule.id
+  set inactiveBindings : Rule.id
+  set unknownBindings  : Rule.id
 
+  let known = Rule.id
+  let active = Rule.id where status = active
+  let inactive = Rule.id where status = deprecated | archived
+
+  let implemented = Binding.rule where role = implementation
+  let verified = Binding.rule where role = verification
   let bound = implemented | verified
 
   law implementation : unimplemented    = active - implemented

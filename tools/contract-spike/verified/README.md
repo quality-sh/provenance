@@ -20,27 +20,51 @@ To test a separate checkout, use absolute paths:
 PROVENANCE=/path/to/provenance PROVENANCE_REPO=/path/to/checkout make dogfood
 ```
 
-[BindingCoverage.domain](models/BindingCoverage.domain) expresses four
-coverage obligations from the default scope. Each `set` is an observation
-of identities. `let` names a derived set. A law compares two sets of the
-same entity type. Use `|` for union, `&` for intersection and `-` for
-difference. One expression has two operands. Name an intermediate result
-to use it again.
+[BindingCoverage.domain](models/BindingCoverage.domain) defines the parts
+of a Rule and a binding that affect coverage in one scope.
 
 ```text
-let bound = implemented | verified
+entity Rule {
+  key id
+  status : draft | review | active | deprecated | archived
+}
 
-law implementation : unimplemented    = active - implemented
-law verification   : unverified       = active - verified
-law lifecycle      : inactiveBindings = bound & inactive
-law identity       : unknownBindings  = bound - known
+relation Binding {
+  rule : Rule.id
+  role : implementation | verification
+}
+
+set unverified : Rule.id
+
+let active = Rule.id where status = active
+let verified = Binding.rule where role = verification
+
+law verification : unverified = active - verified
 ```
+
+The key identifies one Rule in the scope. A repeated key is an error.
+Many bindings can cite the same key. A binding can also cite a key that
+has no Rule. The checker keeps that reference so the identity law can
+compare it with the reported unknown references.
+
+Each `set` contains observed identities. A `let` names a set that the
+checker derives. A `where` clause selects rows by one or more values,
+for example `where status = deprecated | archived`. A law compares two
+sets of the same identity type. Use `|` for union, `&` for intersection
+and `-` for difference. Name an intermediate result to use it again.
+
+This experiment supports one key or reference and one categorical field
+per declaration. It checks one snapshot. It does not specify which
+status changes are permitted.
 
 [The Rust projection](coverage/src/main.rs) reads all pages of Rule search,
 including terminal records. It runs a full `check --bindings` and reads
 the evidence sites and the reported findings separately. The generated
-Rust module compares Rule identities and lists missing and unexpected
-members. Two sets of the same size can disagree.
+Rust module defines the identity types and the permitted field values.
+It selects the identities and lists missing and unexpected members.
+To try a different policy, change `where status = active` to
+`where status = active | review` in the model and run `make dogfood`.
+The differences show where the scanner disagrees with that policy.
 
 This checks how the scanner derives findings from observed sites. It
 does not check site discovery, counts of repeated markers, severity or

@@ -3,7 +3,7 @@ import LeanTarget
 import RustTarget
 
 private def generate (text : String) : Verified.Result (String × String × String) := do
-  if let _ :: ("set" :: _) :: _ := Verified.lines text then
+  if let _ :: ("entity" :: _) :: _ := Verified.lines text then
     let m ← SetModel.parse text
     return (m.name, "rs", RustTarget.render m)
   let m ← Verified.parse text
