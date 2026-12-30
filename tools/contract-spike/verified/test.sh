@@ -56,6 +56,19 @@ rm -f models/Broken.domain
 mv -f models saved-models
 mv -f generated saved-output
 make verify
+cp -f Language.lean original-language
+reject_parser_change() {
+  sed "$1" original-language > Language.lean
+  if make verify > errors 2>&1; then
+    echo "The proofs accepted a parser defect: $1" >&2
+    exit 1
+  fi
+  grep -q 'Safety.lean:.*error:' errors || { cat errors; exit 1; }
+}
+reject_parser_change 's/fieldUnit m.facts "fact"/fieldUnit m.states "fact"/'
+reject_parser_change 's/u != v then/u != v \&\& false then/'
+reject_parser_change 's/some u == units.head?/some u == some u/'
+cp -f original-language Language.lean
 cp -f Verified.lean original
 sed -i '/^  | .decrease n =>/s/\.before n/.swap n/g
         /^  | .decrease n =>/s/\.after n/.before n/g

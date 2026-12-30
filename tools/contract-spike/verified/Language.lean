@@ -17,11 +17,13 @@ private def identifier (word : String) (upper : Bool := false) : Result Unit := 
       word.toList.all (fun c => c.isAlphanum || c == '_') do
     throw s!"invalid name: {word}"
 
-private def fieldUnit (fields : List (String × String)) (kind name : String) : Result String := do
+namespace Parser
+
+def fieldUnit (fields : List (String × String)) (kind name : String) : Result String := do
   let some unit := fields.lookup name | throw s!"unknown {kind}: {name}"
   return unit
 
-private def quantity (m : Model) (token : String) : Result (Quantity × Option String) := do
+def quantity (m : Model) (token : String) : Result (Quantity × Option String) := do
   match split (· == '.') token with
   | ["0"] => return (.zero, none)
   | [name] => return (.value (.fact name), some (← fieldUnit m.facts "fact" name))
@@ -41,7 +43,7 @@ private def summands : List String → Result (List String)
   | name :: "+" :: rest => return name :: (← summands rest)
   | _ => throw "expected a sum of state names"
 
-private def law (m : Model) (tokens : List String) : Result Law := do
+def law (m : Model) (tokens : List String) : Result Law := do
   match tokens with
   | "conserve" :: rest =>
     let fields ← summands rest
@@ -58,7 +60,7 @@ private def law (m : Model) (tokens : List String) : Result Law := do
     | _ => throw s!"unknown comparison: {op}"
   | _ => throw "invalid expression"
 
-private def declaration (m : Model) (line : List String) : Result Model := do
+def declaration (m : Model) (line : List String) : Result Model := do
   match line with
   | "law" :: name :: ":" :: tokens =>
     identifier name
@@ -76,6 +78,8 @@ private def declaration (m : Model) (line : List String) : Result Model := do
     | _ => throw s!"unknown declaration: {kind}"
   | _ => throw "expected a fact, state or law"
 
+end Parser
+
 private def tokens (line : String) : List String :=
   (split Char.isWhitespace line).filter (fun word => word != "")
 
@@ -84,7 +88,7 @@ def parse (text : String) : Result Model := do
   let ["domain", name, "{"] :: rest := lines | throw "expected domain Name {"
   identifier name true
   let ["}"] :: body := rest.reverse | throw "expected closing brace"
-  let m ← body.reverse.foldlM declaration ⟨name, [], [], []⟩
+  let m ← body.reverse.foldlM Parser.declaration ⟨name, [], [], []⟩
   if m.states.isEmpty || m.laws.isEmpty then throw "expected state and law declarations"
   return m
 

@@ -3,6 +3,7 @@ import Settlement
 import Dispatch
 import Inventory
 import Intent
+import Safety
 
 open Settlement
 
@@ -32,4 +33,6 @@ example (e : Verified.Env) :
 #print axioms Settlement.correct
 #print axioms Dispatch.correct
 #print axioms Intent.model_exact
+#print axioms Safety.parse_safe
+#print axioms Safety.declared_inputs_only
 #print axioms recipient_credit

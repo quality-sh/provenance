@@ -16,6 +16,7 @@ generate: verify build/generate
 
 verify: build/Language.olean
 	@$(LEAN) -o build/Intent.olean Intent.lean
+	@$(LEAN) -o build/Safety.olean Safety.lean
 
 build/Language.olean: Verified.lean Language.lean lean-toolchain Makefile
 	@mkdir -p build

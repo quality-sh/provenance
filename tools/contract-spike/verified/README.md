@@ -48,6 +48,19 @@ Run `make verify` to check the language and compiler proofs. This step
 needs no user declarations or generated checkers. The default build
 requires these proofs before it runs the generator.
 
+[Safety.lean](Safety.lean) proves two properties of the system:
+
+- `parse_safe`: For every input text that the parser accepts, field
+  names are unique across facts and states. Law names are unique. Each
+  reference in the resulting model has a declaration of the correct
+  kind. The quantities in each law have a common unit.
+- `declared_inputs_only`: If two assignments agree on the declared facts
+  and the initial and final states, the compiled checks give the same
+  result. An undeclared quantity cannot change that result.
+
+These proofs cover successful parses. They do not establish that the
+parser accepts every valid declaration or preserves every source token.
+
 [Verified.lean](Verified.lean) defines the meaning of the laws separately
 from the code that checks them. `compile_correct` proves both directions
 for every model and every assignment of natural numbers. The compiled
