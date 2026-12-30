@@ -15,6 +15,7 @@ pub enum Action {
     Request,
     Accept,
     Reject,
+    Withdraw,
     Declare,
     Replace,
 }
@@ -25,6 +26,8 @@ pub struct Case {
     pub parents: Vec<u8>,
     pub action: Action,
     pub goals: Vec<String>,
+    pub prior: bool,
+    pub leaf_first: bool,
 }
 
 impl Case {
@@ -33,6 +36,8 @@ impl Case {
             parents: parents.to_vec(),
             action,
             goals: vec![],
+            prior: false,
+            leaf_first: false,
         }
     }
 
@@ -40,9 +45,17 @@ impl Case {
         (0..child).filter(move |i| self.parents[child] & (1 << i) != 0)
     }
 
+    pub fn ids(&self) -> Vec<&'static str> {
+        let mut ids = IDS[..self.parents.len()].to_vec();
+        if self.leaf_first {
+            *ids.last_mut().unwrap() = "r00";
+        }
+        ids
+    }
+
     pub fn input(&self) -> Snapshot {
         let mut graph = Snapshot::default();
-        let ids = &IDS[..self.parents.len()];
+        let ids = self.ids();
         graph.entities("Requirement", ids.iter().copied());
         graph.set("before", ids.iter().copied());
         graph.edges(
@@ -51,7 +64,7 @@ impl Case {
                 .enumerate()
                 .flat_map(|(i, id)| self.links(i).map(move |parent| (*id, IDS[parent]))),
         );
-        graph.set("archived", []);
+        graph.set("archived", self.prior.then_some("r2"));
         for (name, action) in [
             ("accept", Action::Accept),
             ("reject", Action::Reject),
@@ -71,27 +84,31 @@ impl Case {
     }
 }
 
-fn populations(parents: &mut Vec<u8>, all: &mut Vec<Vec<u8>>) {
+fn populate(parents: &mut Vec<u8>, all: &mut Vec<Vec<u8>>) {
     all.push(parents.clone());
     if parents.len() < IDS.len() {
         for mask in 1..(1 << parents.len()) {
             parents.push(mask);
-            populations(parents, all);
+            populate(parents, all);
             parents.pop();
         }
     }
+}
+
+pub(super) fn populations() -> Vec<Vec<u8>> {
+    let mut all = Vec::new();
+    populate(&mut vec![0, 1], &mut all);
+    all.sort_by_key(|p| (p.len(), p.iter().map(|m| m.count_ones()).sum::<u32>()));
+    all
 }
 
 /// Keep the smallest counterexample for each coverage goal. An uncovered
 /// goal is an error, even if the rest of the suite can run.
 pub fn cases(goals: &str) -> Result<Vec<Case>> {
     let model = model()?.with_conjectures(goals)?;
-    let mut all = Vec::new();
-    populations(&mut vec![0, 1], &mut all);
-    all.sort_by_key(|p| (p.len(), p.iter().map(|m| m.count_ones()).sum::<u32>()));
     let mut covered = BTreeMap::new();
     let mut suite = vec![];
-    for parents in all {
+    for parents in populations() {
         let mut actions = vec![Action::Accept, Action::Reject];
         if parents.get(2) == Some(&1) {
             actions.push(Action::Declare);

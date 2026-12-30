@@ -6,6 +6,7 @@ use std::process::Command;
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 
+pub mod cover;
 pub mod lifecycle;
 pub mod model;
 

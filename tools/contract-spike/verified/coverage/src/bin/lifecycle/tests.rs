@@ -135,3 +135,73 @@ fn an_unreachable_goal_fails_generation() {
     );
     assert!(result.unwrap_err().to_string().contains("impossible"));
 }
+
+#[test]
+fn coverage_uses_only_feasible_tuples_and_respects_the_budget() {
+    use binding_coverage_experiment::cover::select;
+    use std::collections::BTreeSet;
+    // A and B cannot both be true. C and D are independent.
+    let rows: Vec<_> = (0..12)
+        .map(|n| [n / 8, (n / 4) % 2, (n / 2) % 2, n % 2])
+        .collect();
+    let pairs = select(&rows, 2, &[], 12).unwrap();
+    let mixed = select(&rows, 2, &[&[0, 2, 3]], 12).unwrap();
+    let triples = select(&rows, 3, &[], 12).unwrap();
+    assert_eq!(pairs.required, 23);
+    assert_eq!(mixed.required, 31);
+    assert_eq!(triples.required, 28);
+    assert!(pairs.indices.len() < rows.len());
+    for (plan, strength, extra) in [(&pairs, 2, false), (&mixed, 2, true), (&triples, 3, false)] {
+        for mask in 1u32..16 {
+            if mask.count_ones() != strength && !(extra && mask == 13) {
+                continue;
+            }
+            let projection = |row: &[u8; 4]| {
+                (0..4)
+                    .filter(|i| mask & (1 << i) != 0)
+                    .map(|i| row[i])
+                    .collect::<Vec<_>>()
+            };
+            let expected: BTreeSet<_> = rows.iter().map(projection).collect();
+            let observed: BTreeSet<_> =
+                plan.indices.iter().map(|i| projection(&rows[*i])).collect();
+            assert_eq!(expected, observed);
+        }
+    }
+    assert!(select(&rows, 2, &[], 1).is_err());
+    assert!(select(&rows, 2, &[&[1, 1, 3]], 12).is_err());
+}
+
+#[test]
+fn a_previous_archive_does_not_support_a_shared_child() {
+    let mut case = Case::new(&[0, 1, 1, 6], Action::Accept);
+    case.prior = true;
+    case.leaf_first = true;
+    let model = model().unwrap();
+    let mut output = model.complete(case.input()).unwrap();
+    output.set("archivedAfter", ["r1", "r2", "r00"]);
+    assert!(model.evaluate(&output).unwrap().violations.is_empty());
+    output.set("archivedAfter", ["r1", "r2"]);
+    assert!(model
+        .evaluate(&output)
+        .unwrap()
+        .violations
+        .contains(&"archive".into()));
+}
+
+#[test]
+fn mixed_coverage_exercises_both_merged_outcomes_and_orderings() {
+    let plan = binding_coverage_experiment::lifecycle::interactions().unwrap();
+    for survivors in [0, 1] {
+        assert!(plan.iter().any(|row| row.suites.contains(&"mixed")
+            && row.case.prior
+            && row.case.action == Action::Accept
+            && row.factors[1] == survivors));
+    }
+    for early in [false, true] {
+        assert!(plan.iter().any(|row| row.suites.contains(&"mixed")
+            && row.case.leaf_first == early
+            && row.case.action == Action::Accept
+            && row.factors[2] == 2));
+    }
+}

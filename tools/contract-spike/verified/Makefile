@@ -51,5 +51,12 @@ generate-lifecycle:
 lifecycle: generate-lifecycle
 	@PROVENANCE_CI_LOCAL=1 cargo test --manifest-path build/lifecycle/Cargo.toml --target-dir build/target --test lifecycle -- --test-threads=4
 
+.PHONY: generate-interactions interactions pairs mixed triples
+generate-interactions:
+	@PROVENANCE_CI_LOCAL=1 ARCHIVE_INTERACTIONS=yes cargo run --quiet --manifest-path coverage/Cargo.toml --target-dir build/target --bin lifecycle
+
+interactions pairs mixed triples: generate-interactions
+	@PROVENANCE_CI_LOCAL=1 cargo test --manifest-path build/interactions/Cargo.toml --target-dir build/target --test interactions -- $(filter-out interactions,$@) --test-threads=4
+
 lifecycle-overlap:
 	@PROVENANCE_CI_LOCAL=1 cargo run --quiet --manifest-path coverage/Cargo.toml --target-dir build/target --bin overlap

@@ -1,4 +1,5 @@
 mod fixture;
+mod interactions;
 mod plan;
 
 use anyhow::{ensure, Context, Result};
@@ -8,6 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use interactions::{interactions, Interaction};
 pub use plan::{cases, model, Action, Case};
 
 #[derive(Deserialize, Debug)]
@@ -121,14 +123,16 @@ fn observe(fixture: &Fixture, case: &Case, before: &Records) -> Result<()> {
 fn baseline(fixture: &Fixture, case: &Case) -> Result<Records> {
     let rows = read(fixture)?;
     ensure!(rows.len() == case.parents.len(), "wrong initial population");
-    for (i, id) in IDS[..case.parents.len()].iter().enumerate() {
+    for (i, id) in case.ids().iter().enumerate() {
         let row = rows.get(*id).context("missing initial record")?;
         let parents = case.links(i).map(|p| format!("req_{}", IDS[p])).collect();
+        let archived = case.prior && i == 2;
+        let status = if archived { "archived" } else { "active" };
         ensure!(
-            row.status == "active"
+            row.status == status
                 && row.refines == parents
                 && row.supersedes.is_empty()
-                && row.archived_in_commit.is_none(),
+                && row.archived_in_commit.is_some() == archived,
             "unexpected initial state: {row:?}"
         );
     }
@@ -138,11 +142,16 @@ fn baseline(fixture: &Fixture, case: &Case) -> Result<Records> {
 /// Execute a generated case in a fresh repository. Only the domain decides
 /// whether the observations satisfy the laws.
 pub fn check(parents: &[u8], action: Action) -> Result<()> {
-    let case = Case::new(parents, action);
+    check_case(Case::new(parents, action))
+}
+
+pub fn check_case(case: Case) -> Result<()> {
+    let action = case.action;
+    let parents = &case.parents;
     let fixture = Fixture::new(&case)?;
     let before = baseline(&fixture, &case)?;
     match action {
-        Action::Accept | Action::Reject => {
+        Action::Accept | Action::Reject | Action::Withdraw => {
             let request = fixture.update(
                 "req_r1",
                 &[
@@ -152,8 +161,15 @@ pub fn check(parents: &[u8], action: Action) -> Result<()> {
                     &fixture.stamp.to_string(),
                 ],
             )?;
-            observe(&fixture, &Case::new(parents, Action::Request), &before)?;
-            fixture.decide("req_r1", &request, action == Action::Accept)?;
+            observe(
+                &fixture,
+                &Case {
+                    action: Action::Request,
+                    ..case.clone()
+                },
+                &before,
+            )?;
+            fixture.finish("req_r1", &request, action)?;
         }
         Action::Declare | Action::Replace => {
             fixture.update(

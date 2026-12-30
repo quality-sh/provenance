@@ -3,6 +3,8 @@
 To generate Rust tests from Requirement lifecycle laws and run them
 against the Provenance CLI, use `make -C tools/contract-spike/verified lifecycle`.
 See the [lifecycle experiment](verified/README.md#generate-requirement-lifecycle-tests).
+Run `make -C tools/contract-spike/verified generate-interactions` to compare
+[pairwise and three-way archive plans](verified/README.md#compare-archive-test-plans).
 
 To explore Provenance relationships without code generation, run
 `make -C tools/contract-spike/verified explore`. Run the `experiment`

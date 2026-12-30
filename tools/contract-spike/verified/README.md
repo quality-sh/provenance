@@ -53,6 +53,49 @@ checks the names and counts implementation and verification sites.
 A link can cover part of a Rule. Counts do not show that two tests cover
 the same cases. The links do not bind the experiment to product Rules.
 
+### Compare archive test plans
+
+Run `make generate-interactions` to print the plans and write Rust tests
+to `build/interactions/tests.rs`. To run a plan, set `STE_PDF` to the
+absolute path of the Issue 9 dictionary PDF, or use an available test
+dictionary cache. Use `PROVENANCE` to select the CLI.
+
+- `make pairs` covers each feasible pair of factor values.
+- `make mixed` also covers two groups of three factors. The groups are
+  history, survivors and decision; and route, order and decision.
+- `make triples` covers each feasible triple of factor values.
+- `make interactions` runs the union once. Each test name lists the
+  plans that use it. A failed law fails the test in each such plan.
+
+The planner tries graphs of three to five Requirements. It selects
+record 1 for archive. The last child must have a parent that would
+enter the archive on approval. The planner uses the same child and
+parent classification for all three review decisions.
+
+The printed row has six values, in this order:
+
+| Factor | Values |
+| --- | --- |
+| Parents of the last child | 1, 2, 3 or more (3) |
+| Parents that would stay live on approval | 0, 1, 2 or more (2) |
+| Route from the selected record to the child | Direct (1), through another newly archived parent (2), both (3) |
+| History | All live (0), earlier archive on a merged branch (1) |
+| Identity order | Child sorts after the parents (0), before the selected record and its descendants (1) |
+| Decision | Accept (0), reject (1), withdraw (2) |
+
+For a merge, one branch archives record 2. The other branch adds the
+child under record 2 and at least one other parent. Git uses the CLI
+merge driver. The test checks the initial links and statuses after
+the merge. It then requests the archive of record 1.
+
+The domain supplies the predicted archive membership. The experiment
+selects the factors and the two groups for mixed coverage. The planner
+uses the smallest graph for each feasible row, then selects the row
+that covers the most remaining interactions. The first row in numeric
+order wins a tie. A plan fails generation if it needs more than 64 cases.
+This search does not establish a minimum suite size. Coverage applies
+only to the selected factors, graph bounds and histories.
+
 ## Explore relationships
 
 Run `make explore` here with Rust and Cargo. The Rust interpreter reads

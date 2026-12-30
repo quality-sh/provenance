@@ -60,6 +60,14 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    pub fn contains(&self, name: &str, id: &str) -> Result<bool> {
+        Ok(self
+            .relations
+            .get(name)
+            .with_context(|| format!("missing set: {name}"))?
+            .contains(&(id.into(), id.into())))
+    }
+
     // A set is the identity relation restricted to its members.
     pub fn set<'a>(&mut self, name: &str, members: impl IntoIterator<Item = &'a str>) {
         self.edges(name, members.into_iter().map(|x| (x, x)));
