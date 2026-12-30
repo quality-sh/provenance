@@ -3,38 +3,66 @@
 ## Explore relationships
 
 Run `make explore` here with Rust and Cargo. The Rust interpreter reads
-[Traceability.domain](relations/Traceability.domain). This experiment
-needs no generated files, Lean toolchain, Provenance binary or graph.
+[the domain](relations/Traceability.domain) and
+[the conjectures](relations/Traceability.conjectures). The search needs
+no generated files, Lean toolchain, Provenance binary or graph.
+
+The domain defines the relationships and the laws. For example:
 
 ```text
 relation refines    : Rule -> Requirement
 relation producedBy : Rule -> Resolution
 relation addresses  : Resolution -> Requirement
 
-let sharedRequirement = refines / ~addresses
 law ruleAnchor : total refines
 law decisionAnchor : total addresses
-ask sharesAnchor : producedBy subset sharedRequirement
 ```
 
 The two laws require each Rule and each Resolution to name at least one
-Requirement. The question asks if a Rule and its producing Resolution
-must name a Requirement in common. The interpreter finds a Rule that
-refines one Requirement and a Resolution that addresses another. Both
-laws hold. Changing `ask` to `law` would exclude this graph.
+Requirement. Test a further claim in the separate conjecture file:
+
+```text
+conjectures Traceability {
+  let sharedRequirement = refines / ~addresses
+  conjecture sharesAnchor : producedBy subset sharedRequirement
+}
+```
+
+The conjecture states that a Rule and its producing Resolution name a
+Requirement in common. The interpreter finds a Rule that refines one
+Requirement and a Resolution that addresses another. Both laws hold.
+The conjecture file can add paths for the experiment. It cannot change
+a domain path or add a law.
 
 The search tries all populations with up to five identities in total and
 two of each kind. For each population it tries every subset of the possible
 typed links. It shows a counterexample with the fewest identities for each
-question it can disprove. Absence of a counterexample applies only to these
+conjecture it can disprove. Absence of a counterexample applies only to these
 bounds. The search stops with an error if a model needs more than 200,000
 graphs or declares more than six kinds.
 
-Run `make compare` to check the laws and questions against a stable checkout.
-Use the same `PROVENANCE` and `PROVENANCE_REPO` settings as for `make dogfood`.
-The comparison includes all lifecycle states. A failed law stops the check.
-A question reports the number of exceptions and distinct starting identities
-with exceptions. A zero denominator means no case applied.
+### Run an experiment
+
+Use a stable checkout and the `PROVENANCE` and `PROVENANCE_REPO` settings
+described below for `make dogfood`.
+
+- `make check-domain` checks only the laws. It does not read conjectures.
+- `make compare` also checks each conjecture against the snapshot.
+  A failed law stops the check. A counterexample to a conjecture does not.
+- `make experiment` runs the bounded search and the snapshot comparison.
+  Each completed run saves a copy of both input files and `evidence.txt`
+  in a separate local directory under `build/experiments/`. The evidence
+  includes the scan commit when available, model counterexamples and
+  snapshot counts. It does not contain a copy of the checkout.
+
+The comparison includes all lifecycle states. It counts exceptions and
+distinct starting identities with exceptions. Both the search and the
+comparison identify conjectures for which no case applied.
+
+To adopt a conjecture in the model, move its expression into the domain
+as a `law`. Move any paths it needs, too. To dismiss a conjecture, remove
+it and any unused paths. Record the reason in the commit. Git keeps the
+prior text. Neither action changes the Provenance graph.
 
 The projection gives each binding site that names a known Rule a separate
 identity for this scan. It reports unresolved sites separately. One site
@@ -50,7 +78,7 @@ pairs. A `let` names a path. The interpreter checks the types at each end.
 - `closure a` follows one or more links of `a`. `irreflexive` excludes
   paths that return to the starting identity.
 - `total a` requires at least one target for each starting identity.
-  `one a` requires exactly one.
+  `one a` requires exactly one. `atMostOne a` permits zero or one.
 - `a subset b` tests each pair of `a` for membership in `b`.
   `a disjoint b` tests that no pair occurs in both.
 - `a requires b` tests only starting identities. Each identity with a

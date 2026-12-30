@@ -1,6 +1,12 @@
 use super::*;
 
-type Witnesses = BTreeMap<String, Option<Snapshot>>;
+#[derive(Default)]
+pub struct SearchEvidence {
+    pub applicable: usize,
+    pub witness: Option<Snapshot>,
+}
+
+type Witnesses = BTreeMap<String, SearchEvidence>;
 
 struct Search<'a> {
     model: &'a Model,
@@ -17,10 +23,9 @@ impl Model {
         let mut search = Search {
             model: self,
             witnesses: self
-                .clauses
+                .conjectures
                 .iter()
-                .filter(|c| !c.law)
-                .map(|c| (c.name.clone(), None))
+                .map(|c| (c.name.clone(), SearchEvidence::default()))
                 .collect(),
             remaining: 200_000,
         };
@@ -79,15 +84,13 @@ impl Search<'_> {
                         .insert((a.to_string(), b.to_string()));
                 }
             }
-            let report = self.model.evaluate(graph)?;
-            if report.violations.is_empty() {
-                for (name, answer) in report.answers {
-                    if answer.failures > 0 {
-                        self.witnesses
-                            .get_mut(&name)
-                            .unwrap()
-                            .get_or_insert_with(|| graph.clone());
-                    }
+            for (name, answer) in self.model.evaluate(graph)?.answers {
+                let evidence = self.witnesses.get_mut(&name).unwrap();
+                if answer.checked > 0 {
+                    evidence.applicable += 1;
+                }
+                if answer.failures > 0 {
+                    evidence.witness.get_or_insert_with(|| graph.clone());
                 }
             }
         }

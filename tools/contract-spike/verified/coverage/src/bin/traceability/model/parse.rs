@@ -60,6 +60,7 @@ fn predicate(names: &Names, words: &[&str]) -> Result<(Path, Test)> {
     match words {
         ["irreflexive", p] => Ok((self_path(names, p)?, Test::Irreflexive)),
         ["one", p] => Ok((path(names, p)?, Test::One)),
+        ["atMostOne", p] => Ok((path(names, p)?, Test::AtMostOne)),
         ["total", p] => Ok((path(names, p)?, Test::Total)),
         [a, op, b] => {
             let (a, b) = (path(names, a)?, path(names, b)?);
@@ -78,26 +79,31 @@ fn predicate(names: &Names, words: &[&str]) -> Result<(Path, Test)> {
     }
 }
 
+fn block<'a>(text: &'a str, keyword: &str) -> Result<(&'a str, Vec<Vec<&'a str>>)> {
+    let mut lines = text
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>())
+        .filter(|line| !line.is_empty());
+    let header = lines.next().context("empty declaration")?;
+    let [kind, name, "{"] = header.as_slice() else {
+        bail!("expected {keyword} Name {{")
+    };
+    ensure!(*kind == keyword, "expected {keyword}");
+    identifier(name, true)?;
+    ensure!(
+        lines.next_back().context("incomplete declaration")? == ["}"],
+        "expected closing brace"
+    );
+    Ok((name, lines.collect()))
+}
+
 impl Model {
     pub fn parse(text: &str) -> Result<Self> {
-        let lines: Vec<_> = text
-            .lines()
-            .map(|l| l.split_whitespace().collect::<Vec<_>>())
-            .filter(|l| !l.is_empty())
-            .collect();
-        let Some((header, rest)) = lines.split_first() else {
-            bail!("empty domain")
+        let (name, body) = block(text, "domain")?;
+        let mut m = Self {
+            name: name.into(),
+            ..Self::default()
         };
-        let ["domain", name, "{"] = header.as_slice() else {
-            bail!("expected domain Name {{")
-        };
-        identifier(name, true)?;
-        let Some((end, body)) = rest.split_last() else {
-            bail!("incomplete domain")
-        };
-        ensure!(end == &["}"], "expected closing brace");
-        let mut m = Self::default();
-        let mut names = Names::new();
         for line in body {
             match line.as_slice() {
                 ["entity", name] => {
@@ -112,38 +118,61 @@ impl Model {
                     );
                     let ends = (from.to_string(), to.to_string());
                     ensure!(
-                        names.insert(name.to_string(), ends.clone()).is_none(),
+                        m.paths.insert(name.to_string(), ends.clone()).is_none(),
                         "duplicate path: {name}"
                     );
                     m.inputs.insert(name.to_string(), ends);
                 }
-                ["let", name, "=", words @ ..] => {
-                    identifier(name, false)?;
-                    let (ends, term) = expression(&names, words)?;
-                    ensure!(
-                        names.insert(name.to_string(), ends).is_none(),
-                        "duplicate path: {name}"
-                    );
-                    m.definitions.push((name.to_string(), term));
-                }
-                [kind @ ("law" | "ask"), name, ":", words @ ..] => {
-                    identifier(name, false)?;
-                    ensure!(
-                        !m.clauses.iter().any(|c| c.name == *name),
-                        "duplicate clause: {name}"
-                    );
-                    let (left, test) = predicate(&names, words)?;
-                    m.clauses.push(Clause {
-                        name: name.to_string(),
-                        law: *kind == "law",
-                        left,
-                        test,
-                    });
-                }
+                ["let", name, "=", words @ ..] => m.define(name, words)?,
+                ["law", name, ":", words @ ..] => m.laws.push(m.clause(name, words)?),
                 _ => bail!("invalid declaration: {}", line.join(" ")),
             }
         }
-        ensure!(m.clauses.iter().any(|c| !c.law), "expected a question");
+        ensure!(!m.kinds.is_empty(), "expected a domain entity");
         Ok(m)
+    }
+
+    pub fn with_conjectures(mut self, text: &str) -> Result<Self> {
+        let (name, body) = block(text, "conjectures")?;
+        ensure!(self.name == name, "expected conjectures for {}", self.name);
+        for line in body {
+            match line.as_slice() {
+                ["let", name, "=", words @ ..] => self.define(name, words)?,
+                ["conjecture", name, ":", words @ ..] => {
+                    self.conjectures.push(self.clause(name, words)?)
+                }
+                _ => bail!("invalid conjecture declaration: {}", line.join(" ")),
+            }
+        }
+        Ok(self)
+    }
+
+    fn define(&mut self, name: &str, words: &[&str]) -> Result<()> {
+        identifier(name, false)?;
+        let (ends, term) = expression(&self.paths, words)?;
+        ensure!(
+            self.paths.insert(name.into(), ends).is_none(),
+            "duplicate path: {name}"
+        );
+        self.definitions.push((name.into(), term));
+        Ok(())
+    }
+
+    fn clause(&self, name: &str, words: &[&str]) -> Result<Clause> {
+        identifier(name, false)?;
+        ensure!(
+            !self
+                .laws
+                .iter()
+                .chain(&self.conjectures)
+                .any(|c| c.name == name),
+            "duplicate clause: {name}"
+        );
+        let (left, test) = predicate(&self.paths, words)?;
+        Ok(Clause {
+            name: name.into(),
+            left,
+            test,
+        })
     }
 }

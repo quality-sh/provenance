@@ -12,26 +12,11 @@ domain Traceability {
   relation verification   : Rule -> Binding
 
   let bound = implementation | verification
-  let viaDecision = producedBy / addresses
-  let sharedRequirement = refines / ~addresses
   let ancestors = closure parent
-  let broader = refines / ancestors
-  let context = refines | broader
-  let contextualDecision = context / ~addresses
 
   law hierarchy        : irreflexive ancestors
   law ruleAnchor       : total refines
   law decisionAnchor   : total addresses
   law bindingOwner     : one ~bound
   law distinctRoles    : implementation disjoint verification
-
-  ask needsDecision    : total producedBy
-  ask producesRule     : total ~producedBy
-  ask reachesAnchor    : producedBy requires viaDecision
-  ask sharesAnchor     : producedBy subset sharedRequirement
-  ask withinDecision   : producedBy subset contextualDecision
-  ask inheritsAnchors  : viaDecision subset refines
-  ask requiresCode     : verification requires implementation
-  ask requiresEvidence : implementation requires verification
-  ask needsBinding     : total bound
 }

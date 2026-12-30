@@ -2,7 +2,7 @@ export LEAN_PATH := build
 export PATH := $(CURDIR)/build/lean/bin:$(PATH)
 LEAN := lean -DwarningAsError=true
 
-.PHONY: generate verify test dogfood explore compare
+.PHONY: generate verify test dogfood explore compare check-domain experiment
 generate: verify build/generate
 	@rm -rf staging
 	@mkdir staging
@@ -42,5 +42,5 @@ test:
 dogfood: generate
 	@PROVENANCE_CI_LOCAL=1 cargo run --quiet --manifest-path coverage/Cargo.toml --target-dir build/target
 
-explore compare:
+explore compare check-domain experiment:
 	@PROVENANCE_CI_LOCAL=1 TRACE_MODE=$@ cargo run --quiet --manifest-path coverage/Cargo.toml --target-dir build/target --bin traceability

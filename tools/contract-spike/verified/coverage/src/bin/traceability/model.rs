@@ -11,10 +11,13 @@ type Endpoints = (String, String);
 
 #[derive(Default)]
 pub struct Model {
+    name: String,
     kinds: BTreeSet<String>,
     inputs: BTreeMap<String, Endpoints>,
+    paths: BTreeMap<String, Endpoints>,
     definitions: Vec<(String, Expression)>,
-    clauses: Vec<Clause>,
+    laws: Vec<Clause>,
+    conjectures: Vec<Clause>,
 }
 
 struct Path {
@@ -31,7 +34,6 @@ enum Expression {
 
 struct Clause {
     name: String,
-    law: bool,
     left: Path,
     test: Test,
 }
@@ -39,6 +41,7 @@ struct Clause {
 enum Test {
     Total,
     One,
+    AtMostOne,
     Irreflexive,
     Subset(Path),
     Disjoint(Path),
@@ -162,7 +165,7 @@ impl Clause {
             Test::Irreflexive => {
                 failed.extend(pairs.iter().filter(|(a, b)| a == b).map(|(a, _)| a));
             }
-            Test::Total | Test::One => {
+            Test::Total | Test::One | Test::AtMostOne => {
                 let sources = &graph.entities[&self.left.ends.0];
                 checked = sources.len();
                 let mut counts = BTreeMap::new();
@@ -171,7 +174,9 @@ impl Clause {
                 }
                 for source in sources {
                     let n = counts.get(source).copied().unwrap_or(0);
-                    if n == 0 || (matches!(self.test, Test::One) && n != 1) {
+                    if (n == 0 && !matches!(self.test, Test::AtMostOne))
+                        || (n > 1 && !matches!(self.test, Test::Total))
+                    {
                         failed.push(source);
                     }
                 }
@@ -228,12 +233,17 @@ impl Model {
             relations.insert(name.clone(), expression.evaluate(&relations));
         }
         let mut report = Report::default();
-        for clause in &self.clauses {
-            let answer = clause.evaluate(graph, &relations);
-            if !clause.law {
-                report.answers.insert(clause.name.clone(), answer);
-            } else if answer.failures > 0 {
-                report.violations.push(clause.name.clone());
+        for law in &self.laws {
+            if law.evaluate(graph, &relations).failures > 0 {
+                report.violations.push(law.name.clone());
+            }
+        }
+        if report.violations.is_empty() {
+            for conjecture in &self.conjectures {
+                report.answers.insert(
+                    conjecture.name.clone(),
+                    conjecture.evaluate(graph, &relations),
+                );
             }
         }
         Ok(report)

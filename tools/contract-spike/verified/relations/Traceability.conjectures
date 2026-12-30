@@ -1,0 +1,18 @@
+conjectures Traceability {
+  let viaDecision = producedBy / addresses
+  let sharedRequirement = refines / ~addresses
+  let broader = refines / ancestors
+  let context = refines | broader
+  let contextualDecision = context / ~addresses
+
+  conjecture needsDecision        : total producedBy
+  conjecture producesRule         : total ~producedBy
+  conjecture reachesAnchor        : producedBy requires viaDecision
+  conjecture sharesAnchor         : producedBy subset sharedRequirement
+  conjecture withinDecision       : producedBy subset contextualDecision
+  conjecture inheritsAnchors      : viaDecision subset refines
+  conjecture requiresCode         : verification requires implementation
+  conjecture requiresEvidence     : implementation requires verification
+  conjecture needsBinding         : total bound
+  conjecture singleImplementation : atMostOne implementation
+}

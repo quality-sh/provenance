@@ -21,11 +21,18 @@ have the same representation and different units.
 A constraint on the states or changes that a domain permits. A conservation
 law requires a quantity to stay constant across each change.
 
-## Model question
+## Conjecture
 
-A proposed property of the domain. A counterexample satisfies all the
-domain laws and contradicts the property. A question does not restrict
-the states that the model permits.
+A proposition about behaviour that a person or an agent can test.
+A conjecture does not restrict the states that the model permits.
+A counterexample satisfies all the domain laws and contradicts the
+conjecture.
+
+## Experiment
+
+A test of a conjecture against the domain laws or observations of a
+system. Its evidence can support a decision to adopt or dismiss the
+conjecture. The result does not make that decision.
 
 ## Relationship path
 
