@@ -1,5 +1,5 @@
 import { checkUnits, declarations, lookup } from './types.mjs';
-import { parseLaws } from './laws.mjs';
+import { parseLaws } from './law-syntax.mjs';
 
 function cursor(text) {
   const tokens = text.match(/"[^"\n]*"|[a-zA-Z_]\w*|\d+|\.\.=|[<>!=]=|&&|\|\||\S/g) ?? [];
@@ -42,8 +42,9 @@ export function parseSpecification(text, readTypes) {
     }
   }
   declarations(source, types);
-  function range() {
+  function range(entities) {
     take(':');
+    if (entities?.has(peek())) return { identity: entities.get(take(/^[A-Z]/)) };
     if (/^[A-Z]/.test(peek())) return lookup(types, take(/^[A-Z]/));
     const lo = number();
     take('..=');
@@ -52,7 +53,7 @@ export function parseSpecification(text, readTypes) {
     return { lo, hi };
   }
 
-  if (accept('domain')) return parseLaws(source, range);
+  if (accept('domain')) return parseLaws(source, range, types);
   take('contract');
   const name = identifier();
   take('{');

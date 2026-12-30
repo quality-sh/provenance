@@ -21,6 +21,21 @@ have the same representation and different units.
 A constraint on the states or changes that a domain permits. A conservation
 law requires a quantity to stay constant across each change.
 
+## Entity identity
+
+A name that distinguishes one entity from another of the same kind.
+Two accounts with the same balance can have different identities.
+
+## Fixed fact
+
+A fact that applies to a whole history. For example, the intended
+recipient of a payment stays the same while account balances change.
+
+## Outcome ambiguity
+
+Two different next states that the laws permit for the same fixed facts
+and the same starting state. The choice can be intentional.
+
 ## Projection
 
 The mapping from an implementation's state to the facts in a domain.

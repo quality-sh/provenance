@@ -1,0 +1,14 @@
+import "money.types"
+
+domain settlement {
+  entity Account { ada bea cy }
+  fact sender: Account
+  fact recipient: Account
+  fact amount: PositiveMoney
+  state balance: Money[Account]
+
+  conserve balance.sum
+  law distinct: sender != recipient
+  law debit: before.balance[sender] - after.balance[sender] == amount
+  law destination: after.balance[recipient] - before.balance[recipient] == amount
+}

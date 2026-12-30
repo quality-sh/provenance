@@ -7,6 +7,7 @@ import { coverageChange, explain, policy, select } from './planner.mjs';
 import { stateInput } from './sequences.mjs';
 import { describeTypes } from './types.mjs';
 import { checkHistory, compileLaws, planLaws } from './laws.mjs';
+import { explore } from './explore.mjs';
 
 const usage = `node contract.mjs plan FILE
 node contract.mjs diff BEFORE AFTER
@@ -14,6 +15,7 @@ node contract.mjs compile FILE --target node-test|rust-test|blood-test|z3 --bind
 
 Domain laws:
 node contract.mjs plan DOMAIN
+node contract.mjs explore DOMAIN [--without LAW]
 node contract.mjs check DOMAIN HISTORY.json
 node contract.mjs compile DOMAIN --target node-test --bind module:history
 
@@ -41,6 +43,7 @@ function main() {
     options: {
       target: { type: 'string' }, bind: { type: 'string' }, help: { type: 'boolean' },
       observer: { type: 'string' },
+      without: { type: 'string' },
       mode: { type: 'string' }, seed: { type: 'string' }, budget: { type: 'string' },
       'time-ms': { type: 'string' }, 'case-us': { type: 'string' },
       start: { type: 'string' }, steps: { type: 'string' }, factory: { type: 'boolean' },
@@ -49,8 +52,15 @@ function main() {
   const [command, file, other] = positionals;
   if (values.help) return usage;
   const { target, bind, factory, observer, ...options } = values;
-  if (!file || !['plan', 'check', 'diff', 'compile'].includes(command)) throw Error(usage);
+  if (!file || !['plan', 'check', 'diff', 'compile', 'explore'].includes(command)) throw Error(usage);
   const spec = load(file);
+  if (command === 'explore') {
+    if (!spec.laws || positionals.length !== 2 || Object.keys(values).some(key => key !== 'without')) {
+      throw Error('Use explore DOMAIN [--without LAW]');
+    }
+    return JSON.stringify(explore(spec, values.without), null, 2);
+  }
+  if (values.without !== undefined) throw Error('--without requires explore');
   if (spec.laws) {
     if (command === 'plan' && !other && !Object.keys(values).length) return planLaws(spec);
     if (command === 'check' && positionals.length === 3 && !Object.keys(values).length) {
@@ -59,7 +69,7 @@ function main() {
     if (command === 'compile' && !other && target === 'node-test' && bind && Object.keys(values).length === 2) {
       return compileLaws(spec, bind);
     }
-    throw Error('For a domain use plan, check HISTORY.json or compile --target node-test --bind module:history');
+    throw Error('For a domain use plan, explore, check HISTORY.json or compile --target node-test --bind module:history');
   }
   if (factory && (!options.start || !['node-test', 'rust-test'].includes(target))) {
     throw Error('--factory requires a Node or Rust sequence test');

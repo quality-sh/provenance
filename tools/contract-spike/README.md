@@ -75,6 +75,88 @@ terms with matching units. Each clause applies to each consecutive pair
 of states. Conservation alone permits no change and a payment to the
 wrong recipient. Completion and destination need separate obligations.
 
+## Find choices that the laws leave open
+
+Can a bank debit the sender and conserve every cent but pay the wrong
+account? [settlement.domain](settlement.domain) describes one completed
+payment. The intended recipient is a fixed fact. The actual credit is a
+change in a balance.
+
+```text
+entity Account { ada bea cy }
+fact sender: Account
+fact recipient: Account
+fact amount: PositiveMoney
+state balance: Money[Account]
+
+conserve balance.sum
+law distinct: sender != recipient
+law debit: before.balance[sender] - after.balance[sender] == amount
+law destination: after.balance[recipient] - before.balance[recipient] == amount
+```
+
+Put `z3` on `PATH`. First omit the destination law for one search. Then
+use all the laws. Neither search needs a bank implementation.
+
+```sh
+node contract.mjs explore settlement.domain --without destination
+node contract.mjs explore settlement.domain
+```
+
+`explore` searches for two different next states with the same facts
+and the same starting state. It can find a choice even if the model
+has no law about that choice. For example, Ada pays Bea one cent:
+
+| State | Ada | Bea | Cy |
+| --- | ---: | ---: | ---: |
+| Start | 1 | 0 | 0 |
+| First possible outcome | 0 | 1 | 0 |
+| Second possible outcome | 0 | 0 | 1 |
+
+Both outcomes satisfy the debit and conservation laws. Only the first
+satisfies the destination law. With all three accounts and all laws,
+the report says `at most one`. It includes a permitted history to show
+that settlement is possible. If no transition is possible, the command
+fails. It does not check that every starting state permits a payment.
+
+`--without NAME` also searches for a transition that violates only the
+named law. The `counterexample` can differ from the examples in
+`histories`. A `null` counterexample means that the other laws and type
+constraints imply the omitted law. To replay a violation, use `jq`:
+
+```sh
+node contract.mjs explore settlement.domain --without destination \
+  | jq .counterexample > history.json
+node contract.mjs check settlement.domain history.json
+```
+
+The check fails with `transition 1: destination failed`. To check an
+implementation, supply the same `{ "facts": ..., "states": [...] }`
+shape from a projection. Get the intended recipient from the payment
+instruction, independently of the credit. Supply a balance for each
+declared account. Each pair of states represents one settlement with
+the given facts. Use `closed_bank.domain` to check intermediate steps.
+
+### Add a fourth account
+
+Add `dee` to the entity set and run `explore` again. Even with the
+destination law, two other accounts can exchange funds during a payment.
+To exclude that change, add this law inside the domain:
+
+```text
+law isolation: preserve balance except sender recipient
+```
+
+Run `explore settlement.domain --without destination` again. The
+counterexample is now `null`. Only the sender and recipient can change
+balances. The debit and conservation laws therefore determine the credit.
+
+These results apply to one transition, the declared identities and the
+declared numeric bounds. A choice can be intentional. The search says
+nothing about which outcome an implementation produces. It supports
+scalars and finite maps. Use `check` or generated Node tests for lists
+of unknown length.
+
 ## Share domain types
 
 [money.types](money.types) defines `Money` as a nonnegative integer in
@@ -478,5 +560,5 @@ not limit these contract checks.
 The contract name identifies the behaviour. Links to Rules, Requirements
 and Sources belong in the graph. The experiment does not write graph records.
 
-Run `node --test contract.test.mjs observations.test.mjs laws.test.mjs` with `rustc`, `blood` and `z3` on
+Run `node --test contract.test.mjs observations.test.mjs laws.test.mjs explore.test.mjs` with `rustc`, `blood` and `z3` on
 `PATH` to exercise all four targets against correct and incorrect subjects.
