@@ -11,7 +11,7 @@ private def split (separator : Char → Bool) (s : String) : List String :=
     else (c :: parts.headD []) :: parts.tail) [[]]
   parts.map String.mk
 
-private def identifier (word : String) (upper : Bool := false) : Result Unit := do
+def identifier (word : String) (upper : Bool := false) : Result Unit := do
   let first := word.toList.headD ' '
   unless (if upper then first.isUpper else first.isLower) &&
       word.toList.all (fun c => c.isAlphanum || c == '_') do
@@ -83,9 +83,11 @@ end Parser
 private def tokens (line : String) : List String :=
   (split Char.isWhitespace line).filter (fun word => word != "")
 
+def lines (text : String) : List (List String) :=
+  ((split (· == '\n') text).map tokens).filter (fun line => !line.isEmpty)
+
 def parse (text : String) : Result Model := do
-  let lines := ((split (· == '\n') text).map tokens).filter (fun line => !line.isEmpty)
-  let ["domain", name, "{"] :: rest := lines | throw "expected domain Name {"
+  let ["domain", name, "{"] :: rest := lines text | throw "expected domain Name {"
   identifier name true
   let ["}"] :: body := rest.reverse | throw "expected closing brace"
   let m ← body.reverse.foldlM Parser.declaration ⟨name, [], [], []⟩

@@ -4,7 +4,7 @@
 set -eu
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-cp -f *.lean Makefile lean-toolchain "$work/"
+cp -f *.lean Makefile lean-toolchain test_coverage.py provenance_coverage.py "$work/"
 cp -rf models "$work/"
 cd "$work"
 cat > models/Inventory.domain <<'END'
@@ -14,6 +14,7 @@ domain Inventory {
 }
 END
 make
+python3 -B test_coverage.py
 export LEAN_PATH=build:generated
 lean Test.lean > axioms || { cat axioms; exit 1; }
 cat axioms
@@ -51,8 +52,17 @@ reject 's/amount > 0/amount > 0 nonsense/' 'invalid expression'
 reject 's/amount : Cents/amount : Cents\n  fact conserve : Cents/' 'reserved name'
 rm -f models/Broken.domain
 
-# Reverse the same operation in the meaning and in the compiler. Their
-# agreement still holds. The independent law must fail without any models.
+sed 's/set verified  *: Rule/set verified : Person/' models/BindingCoverage.domain > models/BindingCoverage.tmp
+mv -f models/BindingCoverage.domain saved-domain
+mv -f models/BindingCoverage.tmp models/BindingCoverage.domain
+if make > errors 2>&1; then
+  echo 'The build accepted a union of different entity types.' >&2
+  exit 1
+fi
+grep -q 'incompatible sets' errors || { cat errors; exit 1; }
+mv -f saved-domain models/BindingCoverage.domain
+
+# Run the system proofs with no user declarations or generated modules.
 mv -f models saved-models
 mv -f generated saved-output
 make verify
@@ -69,6 +79,8 @@ reject_parser_change 's/fieldUnit m.facts "fact"/fieldUnit m.states "fact"/'
 reject_parser_change 's/u != v then/u != v \&\& false then/'
 reject_parser_change 's/some u == units.head?/some u == some u/'
 cp -f original-language Language.lean
+# Reverse the same operation in the meaning and in the compiler. Their
+# agreement still holds. The independent law must fail.
 cp -f Verified.lean original
 sed -i '/^  | .decrease n =>/s/\.before n/.swap n/g
         /^  | .decrease n =>/s/\.after n/.before n/g

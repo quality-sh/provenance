@@ -1,5 +1,9 @@
 # Compile a behavioural contract
 
+To compare a domain model with the actual Provenance scanner, run
+`make -C tools/contract-spike/verified dogfood`. See the
+[binding coverage example](verified/README.md#check-provenance-with-its-own-graph).
+
 To generate files with a machine-checked proof, start with the
 [Lean experiment](verified/README.md). It uses a small language for
 quantities and changes. Run `make -C tools/contract-spike/verified`

@@ -1,13 +1,56 @@
-# Generate a checker and its proof
+# Generate a domain checker
 
 Run `make` in this directory with Lean 4.22.0 and `leanc` on `PATH`.
 Elan reads `lean-toolchain`. The build can also use a local toolchain
 in `build/lean/`. The generator uses only the Lean distribution.
 
-Edit [models/Settlement.domain](models/Settlement.domain) and run `make`
-again. Each `models/Name.domain` produces a Lean module in `generated/`.
-The build checks the proofs before it replaces the previous output.
+The build reads `models/Name.domain` and writes files to `generated/`.
+Quantity models produce Lean modules with proofs. Set models produce
+experimental Python modules. The proofs do not cover sets or Python.
 Use the output only after a successful build.
+
+## Check Provenance with its own graph
+
+Run `make dogfood` with Python 3 and the current Provenance CLI.
+The build uses `build/provenance` if present, then `provenance` on `PATH`.
+To test a separate checkout, use absolute paths:
+
+```sh
+PROVENANCE=/path/to/provenance PROVENANCE_REPO=/path/to/checkout make dogfood
+```
+
+[BindingCoverage.domain](models/BindingCoverage.domain) expresses four
+coverage obligations from the default scope. Each `set` is an observation
+of identities. `let` names a derived set. A law compares two sets of the
+same entity type. Use `|` for union, `&` for intersection and `-` for
+difference. One expression has two operands. Name an intermediate result
+to use it again.
+
+```text
+let bound = implemented | verified
+
+law implementation : unimplemented    = active - implemented
+law verification   : unverified       = active - verified
+law lifecycle      : inactiveBindings = bound & inactive
+law identity       : unknownBindings  = bound - known
+```
+
+[The projection](provenance_coverage.py) reads all pages of Rule search,
+including terminal records. It runs a full `check --bindings` and reads
+the evidence sites and the reported findings separately. The generated
+Python module compares Rule identities and lists missing and unexpected
+members. Two sets of the same size can disagree.
+
+This checks how the scanner derives findings from observed sites. It
+does not check site discovery, counts of repeated markers, severity or
+test execution. Verification here means that a binding exists. The scan
+report omits typed implementations, so the projection refuses a scope
+with a typed implementation file. Use a stable checkout for both reads.
+
+## Run a quantity checker
+
+Edit [models/Settlement.domain](models/Settlement.domain) and run `make`
+again. The build checks the proofs before it replaces the previous output.
 
 ```lean
 import Settlement
@@ -23,7 +66,7 @@ Save this example as `Example.lean` and run
 The checker uses the supplied facts and states. It does not parse the
 model when it runs.
 
-## Write a declaration
+## Write a quantity declaration
 
 Use one declaration per line. Separate tokens with spaces. Start domain
 names and units with an upper-case letter. Start other names with a

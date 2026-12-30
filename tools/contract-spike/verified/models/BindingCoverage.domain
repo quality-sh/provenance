@@ -1,0 +1,20 @@
+domain BindingCoverage {
+  set known    : Rule
+  set active   : Rule
+  set inactive : Rule
+
+  set implemented : Rule
+  set verified    : Rule
+
+  set unimplemented    : Rule
+  set unverified       : Rule
+  set inactiveBindings : Rule
+  set unknownBindings  : Rule
+
+  let bound = implemented | verified
+
+  law implementation : unimplemented    = active - implemented
+  law verification   : unverified       = active - verified
+  law lifecycle      : inactiveBindings = bound & inactive
+  law identity       : unknownBindings  = bound - known
+}
