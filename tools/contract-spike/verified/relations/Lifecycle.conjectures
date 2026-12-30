@@ -1,0 +1,31 @@
+conjectures Lifecycle {
+  let directLinks = parents / accept
+  let direct = sources directLinks
+  let cascadingLinks = cascade / parents
+  let indirect = cascade - direct
+  let descendants = parents / survivors
+  let keptSupport = survivors / support
+  let rejectedLinks = parents / reject
+  let moves = sources selected
+  let otherLinks = moves / unchanged
+  let belowMove = parents / moves
+  let replaced = sources ~selected
+  let previous = parents / replaced
+  let siblings = previous - selected
+  let declarationChildren = parents / ~declare
+
+  conjecture archiveLeaf : empty accept
+  conjecture rejectArchive : empty rejectedLinks
+  conjecture cascadeChild : empty cascade
+  conjecture cascadeGrandchild : empty indirect
+  conjecture cascadeDiamond : atMostOne cascadingLinks
+  conjecture sharedChild : empty survivors
+  conjecture sharedWithDescendant : empty descendants
+  conjecture sharedLosesTwoParents : atMostOne pruned
+  conjecture sharedKeepsTwoParents : atMostOne keptSupport
+  conjecture declareOnly : empty declarationChildren
+  conjecture replaceSelected : empty gained
+  conjecture keepOtherParent : empty otherLinks
+  conjecture keepDescendant : empty belowMove
+  conjecture keepSibling : empty siblings
+}

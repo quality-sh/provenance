@@ -1,0 +1,63 @@
+domain Lifecycle {
+  entity Requirement
+
+  set before : Requirement
+  set after : Requirement
+  relation parents : Requirement -> Requirement
+  relation parentsAfter : Requirement -> Requirement
+  relation supersedes : Requirement -> Requirement
+  relation supersedesAfter : Requirement -> Requirement
+  set archived : Requirement
+  set archivedAfter : Requirement
+  set contentChanged : Requirement
+  set statusChanged : Requirement
+  set evidenceChanged : Requirement
+  set stamped : Requirement
+
+  set request : Requirement
+  set pending : Requirement
+  set accept : Requirement
+  set reject : Requirement
+  relation declare : Requirement -> Requirement
+  relation selected : Requirement -> Requirement
+  relation replacement : Requirement -> Requirement
+
+  let ancestors = closure parents
+  let newlyArchived = archivedAfter - archived
+  let affectedLinks = parents / newlyArchived
+  let affected = sources affectedLinks
+  let candidates = affected - archived
+  let remaining = before - archivedAfter
+  let support = parents / remaining
+  let supported = sources support
+  let cascade = candidates - supported
+  let initial = archived | accept
+  let expectedArchive = initial | cascade
+
+  let survivors = candidates - archivedAfter
+  let survivorLinks = survivors / parents
+  let pruned = survivorLinks / archivedAfter
+  let kept = parents - pruned
+  let unchanged = kept - selected
+  let gained = selected / replacement
+  let expectedParents = unchanged | gained
+  let expectedSupersession = supersedes | declare
+  let dependent = sources parents
+  let liveDependents = dependent - archivedAfter
+  let finalSupport = parentsAfter / remaining
+  let finalAncestors = closure parentsAfter
+
+  law acyclicBefore : irreflexive ancestors
+  law acyclicAfter : irreflexive finalAncestors
+  law identity : after = before
+  law content : empty contentChanged
+  law review : pending = request
+  law rejection : reject disjoint archivedAfter
+  law ownership : liveDependents requires finalSupport
+  law archive : archivedAfter = expectedArchive
+  law lifecycle : statusChanged = newlyArchived
+  law evidence : evidenceChanged = newlyArchived
+  law stamp : stamped = newlyArchived
+  law placement : parentsAfter = expectedParents
+  law supersession : supersedesAfter = expectedSupersession
+}
