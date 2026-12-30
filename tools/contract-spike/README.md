@@ -1,5 +1,10 @@
 # Compile a behavioural contract
 
+To explore Provenance relationships without code generation, run
+`make -C tools/contract-spike/verified explore`. Run the `compare`
+target to ask the same questions of a checkout. See the
+[traceability example](verified/README.md#explore-relationships).
+
 To compare a domain model with the actual Provenance scanner, run
 `make -C tools/contract-spike/verified dogfood`. See the
 [binding coverage example](verified/README.md#check-provenance-with-its-own-graph).

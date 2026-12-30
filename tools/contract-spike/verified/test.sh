@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 cp -f *.lean Makefile lean-toolchain "$work/"
 mkdir "$work/coverage"
 cp -rf coverage/Cargo.toml coverage/src "$work/coverage/"
-cp -rf models "$work/"
+cp -rf models relations "$work/"
 cd "$work"
 cat > models/Inventory.domain <<'END'
 domain Inventory {

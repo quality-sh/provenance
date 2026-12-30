@@ -1,5 +1,6 @@
 [package]
 name = "binding-coverage-experiment"
+default-run = "binding-coverage-experiment"
 edition = "2021"
 publish = false
 

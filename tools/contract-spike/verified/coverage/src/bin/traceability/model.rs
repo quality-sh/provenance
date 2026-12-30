@@ -1,0 +1,241 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{bail, ensure, Context, Result};
+
+mod explore;
+mod parse;
+
+type Pairs = BTreeSet<(String, String)>;
+type Relations = BTreeMap<String, Pairs>;
+type Endpoints = (String, String);
+
+#[derive(Default)]
+pub struct Model {
+    kinds: BTreeSet<String>,
+    inputs: BTreeMap<String, Endpoints>,
+    definitions: Vec<(String, Expression)>,
+    clauses: Vec<Clause>,
+}
+
+struct Path {
+    name: String,
+    reverse: bool,
+    ends: Endpoints,
+}
+
+enum Expression {
+    Union(Path, Path),
+    Join(Path, Path),
+    Closure(Path),
+}
+
+struct Clause {
+    name: String,
+    law: bool,
+    left: Path,
+    test: Test,
+}
+
+enum Test {
+    Total,
+    One,
+    Irreflexive,
+    Subset(Path),
+    Disjoint(Path),
+    Requires(Path),
+}
+
+#[derive(Default, Debug, Clone)]
+pub struct Snapshot {
+    entities: BTreeMap<String, BTreeSet<String>>,
+    relations: Relations,
+}
+
+impl Snapshot {
+    pub fn entities<'a>(&mut self, kind: &str, ids: impl IntoIterator<Item = &'a str>) {
+        self.entities
+            .insert(kind.into(), ids.into_iter().map(String::from).collect());
+    }
+
+    pub fn edges<'a>(&mut self, name: &str, pairs: impl IntoIterator<Item = (&'a str, &'a str)>) {
+        self.relations.insert(
+            name.into(),
+            pairs
+                .into_iter()
+                .map(|(a, b)| (a.into(), b.into()))
+                .collect(),
+        );
+    }
+
+    pub fn size(&self) -> usize {
+        self.entities.values().map(BTreeSet::len).sum()
+    }
+
+    pub fn describe(&self) -> String {
+        let mut parts: Vec<_> = self.entities.values().flatten().cloned().collect();
+        for (name, pairs) in &self.relations {
+            parts.extend(pairs.iter().map(|(a, b)| format!("{a} {name} {b}")));
+        }
+        parts.join(", ")
+    }
+}
+
+#[derive(Default)]
+pub struct Report {
+    pub violations: Vec<String>,
+    pub answers: BTreeMap<String, Answer>,
+}
+
+pub struct Answer {
+    pub checked: usize,
+    pub failures: usize,
+    pub sources: usize,
+}
+
+impl Path {
+    fn read<'a>(&self, relations: &'a Relations) -> std::borrow::Cow<'a, Pairs> {
+        let pairs = &relations[&self.name];
+        if self.reverse {
+            std::borrow::Cow::Owned(pairs.iter().map(|(a, b)| (b.clone(), a.clone())).collect())
+        } else {
+            std::borrow::Cow::Borrowed(pairs)
+        }
+    }
+}
+
+fn index(pairs: &Pairs) -> BTreeMap<&String, Vec<&String>> {
+    let mut outgoing = BTreeMap::<_, Vec<_>>::new();
+    for (start, end) in pairs {
+        outgoing.entry(start).or_default().push(end);
+    }
+    outgoing
+}
+
+fn closure(pairs: &Pairs) -> Pairs {
+    let outgoing = index(pairs);
+    let mut reachable = Pairs::new();
+    for (&start, next) in &outgoing {
+        let mut pending = next.clone();
+        let mut seen = BTreeSet::new();
+        while let Some(end) = pending.pop() {
+            if seen.insert(end) {
+                reachable.insert((start.clone(), end.clone()));
+                if let Some(more) = outgoing.get(end) {
+                    pending.extend(more);
+                }
+            }
+        }
+    }
+    reachable
+}
+
+impl Expression {
+    fn evaluate(&self, relations: &Relations) -> Pairs {
+        match self {
+            Self::Closure(path) => closure(&path.read(relations)),
+            Self::Union(a, b) => a
+                .read(relations)
+                .union(&b.read(relations))
+                .cloned()
+                .collect(),
+            Self::Join(a, b) => {
+                let right = b.read(relations);
+                let index = index(&right);
+                let mut pairs = Pairs::new();
+                for (start, middle) in a.read(relations).iter() {
+                    if let Some(targets) = index.get(middle) {
+                        pairs.extend(targets.iter().map(|end| (start.clone(), (*end).clone())));
+                    }
+                }
+                pairs
+            }
+        }
+    }
+}
+
+impl Clause {
+    fn evaluate(&self, graph: &Snapshot, relations: &Relations) -> Answer {
+        let pairs = self.left.read(relations);
+        let mut checked = pairs.len();
+        let mut failed = Vec::new();
+        match &self.test {
+            Test::Irreflexive => {
+                failed.extend(pairs.iter().filter(|(a, b)| a == b).map(|(a, _)| a));
+            }
+            Test::Total | Test::One => {
+                let sources = &graph.entities[&self.left.ends.0];
+                checked = sources.len();
+                let mut counts = BTreeMap::new();
+                for (a, _) in pairs.iter() {
+                    *counts.entry(a).or_insert(0) += 1;
+                }
+                for source in sources {
+                    let n = counts.get(source).copied().unwrap_or(0);
+                    if n == 0 || (matches!(self.test, Test::One) && n != 1) {
+                        failed.push(source);
+                    }
+                }
+            }
+            Test::Requires(other) => {
+                let right = other.read(relations);
+                let present: BTreeSet<_> = right.iter().map(|(a, _)| a).collect();
+                let sources: BTreeSet<_> = pairs.iter().map(|(a, _)| a).collect();
+                checked = sources.len();
+                failed.extend(
+                    sources
+                        .into_iter()
+                        .filter(|source| !present.contains(source)),
+                );
+            }
+            Test::Subset(other) => {
+                let right = other.read(relations);
+                failed.extend(pairs.iter().filter(|p| !right.contains(*p)).map(|(a, _)| a));
+            }
+            Test::Disjoint(other) => {
+                let right = other.read(relations);
+                failed.extend(pairs.iter().filter(|p| right.contains(*p)).map(|(a, _)| a));
+            }
+        }
+        Answer {
+            checked,
+            failures: failed.len(),
+            sources: failed.into_iter().collect::<BTreeSet<_>>().len(),
+        }
+    }
+}
+
+impl Model {
+    pub fn evaluate(&self, graph: &Snapshot) -> Result<Report> {
+        for kind in &self.kinds {
+            ensure!(
+                graph.entities.contains_key(kind),
+                "missing population: {kind}"
+            );
+        }
+        for (name, (from, to)) in &self.inputs {
+            let pairs = graph
+                .relations
+                .get(name)
+                .with_context(|| format!("missing relation: {name}"))?;
+            for (a, b) in pairs {
+                if !graph.entities[from].contains(a) || !graph.entities[to].contains(b) {
+                    bail!("unknown endpoint: {a} {name} {b}");
+                }
+            }
+        }
+        let mut relations = graph.relations.clone();
+        for (name, expression) in &self.definitions {
+            relations.insert(name.clone(), expression.evaluate(&relations));
+        }
+        let mut report = Report::default();
+        for clause in &self.clauses {
+            let answer = clause.evaluate(graph, &relations);
+            if !clause.law {
+                report.answers.insert(clause.name.clone(), answer);
+            } else if answer.failures > 0 {
+                report.violations.push(clause.name.clone());
+            }
+        }
+        Ok(report)
+    }
+}

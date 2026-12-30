@@ -1,4 +1,66 @@
-# Generate a domain checker
+# Explore a domain or generate a checker
+
+## Explore relationships
+
+Run `make explore` here with Rust and Cargo. The Rust interpreter reads
+[Traceability.domain](relations/Traceability.domain). This experiment
+needs no generated files, Lean toolchain, Provenance binary or graph.
+
+```text
+relation refines    : Rule -> Requirement
+relation producedBy : Rule -> Resolution
+relation addresses  : Resolution -> Requirement
+
+let sharedRequirement = refines / ~addresses
+law ruleAnchor : total refines
+law decisionAnchor : total addresses
+ask sharesAnchor : producedBy subset sharedRequirement
+```
+
+The two laws require each Rule and each Resolution to name at least one
+Requirement. The question asks if a Rule and its producing Resolution
+must name a Requirement in common. The interpreter finds a Rule that
+refines one Requirement and a Resolution that addresses another. Both
+laws hold. Changing `ask` to `law` would exclude this graph.
+
+The search tries all populations with up to five identities in total and
+two of each kind. For each population it tries every subset of the possible
+typed links. It shows a counterexample with the fewest identities for each
+question it can disprove. Absence of a counterexample applies only to these
+bounds. The search stops with an error if a model needs more than 200,000
+graphs or declares more than six kinds.
+
+Run `make compare` to check the laws and questions against a stable checkout.
+Use the same `PROVENANCE` and `PROVENANCE_REPO` settings as for `make dogfood`.
+The comparison includes all lifecycle states. A failed law stops the check.
+A question reports the number of exceptions and distinct starting identities
+with exceptions. A zero denominator means no case applied.
+
+The projection gives each binding site that names a known Rule a separate
+identity for this scan. It reports unresolved sites separately. One site
+has one owner and one role by construction. This comparison does not test
+site discovery or the success of a test run.
+
+### Read a relationship declaration
+
+An `entity` names a kind of identity. A `relation` is a set of ordered
+pairs. A `let` names a path. The interpreter checks the types at each end.
+
+- `~a` reverses a path. `a / b` follows `a` then `b`. `a | b` takes the union.
+- `closure a` follows one or more links of `a`. `irreflexive` excludes
+  paths that return to the starting identity.
+- `total a` requires at least one target for each starting identity.
+  `one a` requires exactly one.
+- `a subset b` tests each pair of `a` for membership in `b`.
+  `a disjoint b` tests that no pair occurs in both.
+- `a requires b` tests only starting identities. Each identity with a
+  target in `a` must also have a target in `b`. The targets can differ.
+
+This relationship interpreter and the generator below use separate
+experimental grammars. The proofs for quantities do not cover either
+relationship search or the comparison with a checkout.
+
+## Generate a checker
 
 Run `make` in this directory with Lean 4.22.0 and `leanc` on `PATH`.
 Elan reads `lean-toolchain`. The build can also use a local toolchain

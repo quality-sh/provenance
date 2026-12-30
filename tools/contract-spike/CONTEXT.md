@@ -21,6 +21,18 @@ have the same representation and different units.
 A constraint on the states or changes that a domain permits. A conservation
 law requires a quantity to stay constant across each change.
 
+## Model question
+
+A proposed property of the domain. A counterexample satisfies all the
+domain laws and contradicts the property. A question does not restrict
+the states that the model permits.
+
+## Relationship path
+
+One or more relationships in sequence. For example, a Rule can reach a
+Requirement through a Resolution. This path does not imply that the Rule
+refines that Requirement directly.
+
 ## Entity identity
 
 A name that distinguishes one entity from another of the same kind.
