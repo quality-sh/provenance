@@ -1,0 +1,17 @@
+rule_live_dependents_have_live_parents              ownership
+rule_archive_does_not_create_roots                  ownership
+rule_archive_cascades_without_surviving_parents     archive
+rule_archive_completes_cascade_in_one_operation     archive placement
+rule_archive_keeps_archived_parent_links            placement
+rule_archive_preserves_surviving_children           identity content lifecycle
+rule_archive_prunes_only_parent_edge                placement
+rule_archive_records_each_commit                    evidence stamp
+rule_archive_requires_time                          stamp
+rule_status_change_waits_for_review                 review lifecycle
+rule_status_approval_sets_status                    review archive
+rule_status_refusal_keeps_status                    rejection lifecycle
+rule_supersession_does_not_archive_superseded_record supersession archive
+rule_supersession_preserves_unselected_children     supersession placement
+rule_supersede_swaps_selected_child_parent          placement
+rule_move_replaces_only_selected_parent             placement
+rule_move_preserves_identity_and_descendants        identity content placement

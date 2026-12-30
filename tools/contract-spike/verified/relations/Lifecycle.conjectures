@@ -3,6 +3,7 @@ conjectures Lifecycle {
   let direct = sources directLinks
   let cascadingLinks = cascade / parents
   let indirect = cascade - direct
+  let indirectLinks = indirect / parents
   let descendants = parents / survivors
   let keptSupport = survivors / support
   let rejectedLinks = parents / reject
@@ -18,7 +19,8 @@ conjectures Lifecycle {
   conjecture rejectArchive : empty rejectedLinks
   conjecture cascadeChild : empty cascade
   conjecture cascadeGrandchild : empty indirect
-  conjecture cascadeDiamond : atMostOne cascadingLinks
+  conjecture cascadeTwoParents : atMostOne cascadingLinks
+  conjecture independentDiamond : atMostOne indirectLinks
   conjecture sharedChild : empty survivors
   conjecture sharedWithDescendant : empty descendants
   conjecture sharedLosesTwoParents : atMostOne pruned

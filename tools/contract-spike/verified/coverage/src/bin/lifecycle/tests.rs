@@ -1,0 +1,137 @@
+// Implementation aids for the experiment. These examples check the interpreter
+// against the graph-only derivation before the adapter runs the release CLI.
+use binding_coverage_experiment::lifecycle::{cases, model, Action, Case};
+use binding_coverage_experiment::model::Model;
+
+#[test]
+fn a_diamond_archives_both_arms_and_retains_all_parent_links() {
+    let input = Case::new(&[0, 1, 2, 2, 12], Action::Accept).input();
+    let model = model().unwrap();
+    let mut output = model.complete(input).unwrap();
+    assert!(model.evaluate(&output).unwrap().violations.is_empty());
+    output.set("archivedAfter", ["r1", "r2", "r3"]);
+    assert!(model
+        .evaluate(&output)
+        .unwrap()
+        .violations
+        .contains(&"archive".into()));
+    output.set("archivedAfter", ["r1", "r2", "r3", "r4"]);
+    output.edges(
+        "parentsAfter",
+        [
+            ("r1", "r0"),
+            ("r2", "r1"),
+            ("r3", "r1"),
+            ("r4", "r2"),
+            ("r4", "r3"),
+        ],
+    );
+    assert!(model.evaluate(&output).unwrap().violations.is_empty());
+}
+
+#[test]
+fn a_surviving_parent_protects_the_entire_branch() {
+    let case = Case::new(&[0, 1, 3, 4], Action::Accept);
+    let model = model().unwrap();
+    let mut output = model.complete(case.input()).unwrap();
+    output.set("archivedAfter", ["r1"]);
+    output.edges("parentsAfter", [("r1", "r0"), ("r2", "r0"), ("r3", "r2")]);
+    assert!(model.evaluate(&output).unwrap().violations.is_empty());
+    output.edges(
+        "parentsAfter",
+        [("r1", "r0"), ("r2", "r1"), ("r2", "r0"), ("r3", "r2")],
+    );
+    assert_eq!(model.evaluate(&output).unwrap().violations, ["placement"]);
+}
+
+#[test]
+fn request_and_rejection_cannot_publish_the_archive() {
+    let model = model().unwrap();
+    for action in [Action::Request, Action::Reject] {
+        let mut output = model
+            .complete(Case::new(&[0, 1, 2], action).input())
+            .unwrap();
+        output.set("archivedAfter", ["r1", "r2"]);
+        assert!(model
+            .evaluate(&output)
+            .unwrap()
+            .violations
+            .contains(&"archive".into()));
+    }
+}
+
+#[test]
+fn replacing_one_parent_leaves_other_parents_and_siblings_alone() {
+    let model = model().unwrap();
+    let mut output = model
+        .complete(Case::new(&[0, 1, 1, 3, 2], Action::Replace).input())
+        .unwrap();
+    output.edges(
+        "parentsAfter",
+        [
+            ("r1", "r0"),
+            ("r2", "r0"),
+            ("r3", "r0"),
+            ("r3", "r2"),
+            ("r4", "r1"),
+        ],
+    );
+    assert!(model.evaluate(&output).unwrap().violations.is_empty());
+    output.edges(
+        "parentsAfter",
+        [
+            ("r1", "r0"),
+            ("r2", "r0"),
+            ("r3", "r0"),
+            ("r3", "r2"),
+            ("r4", "r2"),
+        ],
+    );
+    assert_eq!(model.evaluate(&output).unwrap().violations, ["placement"]);
+}
+
+#[test]
+fn generated_cases_include_an_independent_diamond_and_a_shared_branch() {
+    let suite = cases(
+        "conjectures Lifecycle {
+        let direct = sources accept
+        let links = parents / direct
+        let children = sources links
+        let indirect = cascade - children
+        let arms = indirect / parents
+        let below = parents / survivors
+        conjecture diamond : atMostOne arms
+        conjecture branch : empty below
+    }",
+    )
+    .unwrap();
+    assert!(suite
+        .iter()
+        .any(|case| case.action == Action::Accept && case.parents == [0, 1, 2, 2, 12]));
+    assert!(suite
+        .iter()
+        .any(|case| case.action == Action::Accept && case.parents == [0, 1, 3, 4]));
+}
+
+#[test]
+fn the_interpreter_rejects_incompatible_set_operations() {
+    let bad = "domain D {\nentity A\nentity B\nset a : A\nset b : B\nlet c = a - b\n}";
+    assert!(Model::parse(bad).is_err());
+}
+
+#[test]
+fn missing_observations_cannot_be_filled_from_the_laws() {
+    let case = Case::new(&[0, 1, 2], Action::Accept);
+    assert!(model().unwrap().evaluate(&case.input()).is_err());
+}
+
+#[test]
+fn an_unreachable_goal_fails_generation() {
+    let result = cases(
+        "conjectures Lifecycle {
+        conjecture possible : empty accept
+        conjecture impossible : empty contentChanged
+    }",
+    );
+    assert!(result.unwrap_err().to_string().contains("impossible"));
+}

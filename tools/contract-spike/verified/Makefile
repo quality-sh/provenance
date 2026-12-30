@@ -2,7 +2,7 @@ export LEAN_PATH := build
 export PATH := $(CURDIR)/build/lean/bin:$(PATH)
 LEAN := lean -DwarningAsError=true
 
-.PHONY: generate verify test dogfood explore compare check-domain experiment
+.PHONY: generate verify test dogfood explore compare check-domain experiment lifecycle generate-lifecycle lifecycle-overlap
 generate: verify build/generate
 	@rm -rf staging
 	@mkdir staging
@@ -44,3 +44,12 @@ dogfood: generate
 
 explore compare check-domain experiment:
 	@PROVENANCE_CI_LOCAL=1 TRACE_MODE=$@ cargo run --quiet --manifest-path coverage/Cargo.toml --target-dir build/target --bin traceability
+
+generate-lifecycle:
+	@PROVENANCE_CI_LOCAL=1 cargo run --quiet --manifest-path coverage/Cargo.toml --target-dir build/target --bin lifecycle
+
+lifecycle: generate-lifecycle
+	@PROVENANCE_CI_LOCAL=1 cargo test --manifest-path build/lifecycle/Cargo.toml --target-dir build/target --test lifecycle -- --test-threads=4
+
+lifecycle-overlap:
+	@PROVENANCE_CI_LOCAL=1 cargo run --quiet --manifest-path coverage/Cargo.toml --target-dir build/target --bin overlap

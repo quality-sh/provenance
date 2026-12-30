@@ -1,5 +1,9 @@
 # Compile a behavioural contract
 
+To generate Rust tests from Requirement lifecycle laws and run them
+against the Provenance CLI, use `make -C tools/contract-spike/verified lifecycle`.
+See the [lifecycle experiment](verified/README.md#generate-requirement-lifecycle-tests).
+
 To explore Provenance relationships without code generation, run
 `make -C tools/contract-spike/verified explore`. Run the `experiment`
 target to test the conjectures against both the model and a checkout.

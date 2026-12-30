@@ -1,5 +1,58 @@
 # Explore a domain or generate a checker
 
+## Generate Requirement lifecycle tests
+
+Run these commands in this directory with Rust, Cargo and Git:
+
+```sh
+make generate-lifecycle
+make lifecycle
+make lifecycle-overlap
+```
+
+The first command writes Rust tests to `build/lifecycle/tests.rs`.
+The second generates the tests and runs them against the Provenance CLI.
+Each test creates a separate temporary Git repository. It uses `init`,
+creates Requirements, and accepts their initial submissions with a fixture
+reviewer. To use a local Issue 9 dictionary PDF for `init`, set `STE_PDF`
+to its absolute path. Set `PROVENANCE` to select the CLI as for `make dogfood`.
+
+[Lifecycle.domain](relations/Lifecycle.domain) describes an observation
+before and after a change. For example, `parents / remaining` selects
+links to parents that stay live. Affected children with no such link
+enter the archive. An archived child keeps its parent links. A child
+that stays live loses only the links to archived parents.
+
+[Lifecycle.conjectures](relations/Lifecycle.conjectures) supplies search
+goals. For example, a counterexample to `empty survivors` exercises a
+child that stays live. Each goal selects the first witness in order of
+population size, then link count. The search tries two to five initially
+active Requirements. Each record after the root refines a nonempty subset
+of earlier records. In the generated tests, bit `i` in a parent mask
+selects record `i`. For example, `[0, 1, 2, 2, 12]` gives two children of
+record 1 and a shared child of records 2 and 3.
+
+The planner selects record 1 for archive. For supersession, record 2 is
+its sibling and record 3 is the selected child. The planner starts with
+empty outputs and applies the law equations until the outputs stop changing.
+Generation fails if the planner cannot find a valid witness in 64 steps
+or a goal has no witness within the search bounds.
+
+The test reads the actual records, including archived records. It checks
+the laws after the request and after acceptance or rejection. It also
+checks a supersession declaration separately from a selected parent move.
+The checker requires observations for every input. It never fills missing
+observations from the equations. Content covers statements and descriptions.
+The tests supply both a commit and a time. They check the result of a move,
+not the order of its internal writes.
+
+`make lifecycle-overlap` uses [Lifecycle.links](relations/Lifecycle.links)
+to compare the laws with the existing Rule bindings in `PROVENANCE_REPO`.
+Each row names a related Rule followed by one or more laws. The command
+checks the names and counts implementation and verification sites.
+A link can cover part of a Rule. Counts do not show that two tests cover
+the same cases. The links do not bind the experiment to product Rules.
+
 ## Explore relationships
 
 Run `make explore` here with Rust and Cargo. The Rust interpreter reads
@@ -75,6 +128,11 @@ An `entity` names a kind of identity. A `relation` is a set of ordered
 pairs. A `let` names a path. The interpreter checks the types at each end.
 
 - `~a` reverses a path. `a / b` follows `a` then `b`. `a | b` takes the union.
+- `set` declares a subset of one kind of entity. Each member links to
+  itself. Thus `s / a` restricts the sources of `a` to `s`, and `a / s`
+  restricts its targets. `sources a` gives the set of starting identities.
+- `a - b` removes the pairs in `b` from `a`. `a = b` requires the same
+  pairs on both sides. `empty a` requires zero pairs.
 - `closure a` follows one or more links of `a`. `irreflexive` excludes
   paths that return to the starting identity.
 - `total a` requires at least one target for each starting identity.

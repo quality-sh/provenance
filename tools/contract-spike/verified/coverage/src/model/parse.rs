@@ -38,6 +38,10 @@ fn self_path(names: &Names, word: &str) -> Result<Path> {
 
 fn expression(names: &Names, words: &[&str]) -> Result<(Endpoints, Expression)> {
     match words {
+        ["sources", p] => {
+            let p = path(names, p)?;
+            Ok(((p.ends.0.clone(), p.ends.0.clone()), Expression::Sources(p)))
+        }
         ["closure", p] => {
             let p = self_path(names, p)?;
             Ok((p.ends.clone(), Expression::Closure(p)))
@@ -46,6 +50,7 @@ fn expression(names: &Names, words: &[&str]) -> Result<(Endpoints, Expression)> 
             let (a, b) = (path(names, a)?, path(names, b)?);
             match *op {
                 "|" if a.ends == b.ends => Ok((a.ends.clone(), Expression::Union(a, b))),
+                "-" if a.ends == b.ends => Ok((a.ends.clone(), Expression::Difference(a, b))),
                 "/" if a.ends.1 == b.ends.0 => {
                     Ok(((a.ends.0.clone(), b.ends.1.clone()), Expression::Join(a, b)))
                 }
@@ -59,6 +64,7 @@ fn expression(names: &Names, words: &[&str]) -> Result<(Endpoints, Expression)> 
 fn predicate(names: &Names, words: &[&str]) -> Result<(Path, Test)> {
     match words {
         ["irreflexive", p] => Ok((self_path(names, p)?, Test::Irreflexive)),
+        ["empty", p] => Ok((path(names, p)?, Test::Empty)),
         ["one", p] => Ok((path(names, p)?, Test::One)),
         ["atMostOne", p] => Ok((path(names, p)?, Test::AtMostOne)),
         ["total", p] => Ok((path(names, p)?, Test::Total)),
@@ -71,6 +77,7 @@ fn predicate(names: &Names, words: &[&str]) -> Result<(Path, Test)> {
             ensure!(a.ends == b.ends, "different target types");
             match *op {
                 "subset" => Ok((a, Test::Subset(b))),
+                "=" => Ok((a, Test::Equal(b))),
                 "disjoint" => Ok((a, Test::Disjoint(b))),
                 _ => bail!("unknown predicate: {op}"),
             }
@@ -109,6 +116,17 @@ impl Model {
                 ["entity", name] => {
                     identifier(name, true)?;
                     ensure!(m.kinds.insert(name.to_string()), "duplicate entity: {name}");
+                }
+                ["set", name, ":", kind] => {
+                    identifier(name, false)?;
+                    ensure!(m.kinds.contains(*kind), "unknown kind of {name}");
+                    let ends = (kind.to_string(), kind.to_string());
+                    ensure!(
+                        m.paths.insert(name.to_string(), ends.clone()).is_none(),
+                        "duplicate path: {name}"
+                    );
+                    m.inputs.insert(name.to_string(), ends);
+                    m.sets.insert(name.to_string());
                 }
                 ["relation", name, ":", from, "->", to] => {
                     identifier(name, false)?;

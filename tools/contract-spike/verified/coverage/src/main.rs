@@ -1,6 +1,7 @@
 use anyhow::{bail, ensure, Result};
 use binding_coverage_experiment::{connect, Finding, Report, Role, Rule};
 
+#[rustfmt::skip]
 #[path = "../../generated/BindingCoverage.rs"]
 mod model;
 use model::{check, row_binding, row_rule, Observations};

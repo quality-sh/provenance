@@ -14,6 +14,7 @@ pub struct Model {
     name: String,
     kinds: BTreeSet<String>,
     inputs: BTreeMap<String, Endpoints>,
+    sets: BTreeSet<String>,
     paths: BTreeMap<String, Endpoints>,
     definitions: Vec<(String, Expression)>,
     laws: Vec<Clause>,
@@ -27,6 +28,8 @@ struct Path {
 }
 
 enum Expression {
+    Sources(Path),
+    Difference(Path, Path),
     Union(Path, Path),
     Join(Path, Path),
     Closure(Path),
@@ -39,6 +42,8 @@ struct Clause {
 }
 
 enum Test {
+    Empty,
+    Equal(Path),
     Total,
     One,
     AtMostOne,
@@ -55,6 +60,11 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    // A set is the identity relation restricted to its members.
+    pub fn set<'a>(&mut self, name: &str, members: impl IntoIterator<Item = &'a str>) {
+        self.edges(name, members.into_iter().map(|x| (x, x)));
+    }
+
     pub fn entities<'a>(&mut self, kind: &str, ids: impl IntoIterator<Item = &'a str>) {
         self.entities
             .insert(kind.into(), ids.into_iter().map(String::from).collect());
@@ -136,6 +146,16 @@ impl Expression {
     fn evaluate(&self, relations: &Relations) -> Pairs {
         match self {
             Self::Closure(path) => closure(&path.read(relations)),
+            Self::Sources(path) => path
+                .read(relations)
+                .iter()
+                .map(|(x, _)| (x.clone(), x.clone()))
+                .collect(),
+            Self::Difference(a, b) => a
+                .read(relations)
+                .difference(&b.read(relations))
+                .cloned()
+                .collect(),
             Self::Union(a, b) => a
                 .read(relations)
                 .union(&b.read(relations))
@@ -162,8 +182,14 @@ impl Clause {
         let mut checked = pairs.len();
         let mut failed = Vec::new();
         match &self.test {
+            Test::Empty => failed.extend(pairs.iter().map(|(x, _)| x.clone())),
+            Test::Equal(other) => {
+                let right = other.read(relations);
+                checked = pairs.union(&right).count();
+                failed.extend(pairs.symmetric_difference(&right).map(|(x, _)| x.clone()));
+            }
             Test::Irreflexive => {
-                failed.extend(pairs.iter().filter(|(a, b)| a == b).map(|(a, _)| a));
+                failed.extend(pairs.iter().filter(|(a, b)| a == b).map(|(a, _)| a.clone()));
             }
             Test::Total | Test::One | Test::AtMostOne => {
                 let sources = &graph.entities[&self.left.ends.0];
@@ -177,7 +203,7 @@ impl Clause {
                     if (n == 0 && !matches!(self.test, Test::AtMostOne))
                         || (n > 1 && !matches!(self.test, Test::Total))
                     {
-                        failed.push(source);
+                        failed.push(source.clone());
                     }
                 }
             }
@@ -189,16 +215,27 @@ impl Clause {
                 failed.extend(
                     sources
                         .into_iter()
-                        .filter(|source| !present.contains(source)),
+                        .filter(|source| !present.contains(source))
+                        .cloned(),
                 );
             }
             Test::Subset(other) => {
                 let right = other.read(relations);
-                failed.extend(pairs.iter().filter(|p| !right.contains(*p)).map(|(a, _)| a));
+                failed.extend(
+                    pairs
+                        .iter()
+                        .filter(|p| !right.contains(*p))
+                        .map(|(a, _)| a.clone()),
+                );
             }
             Test::Disjoint(other) => {
                 let right = other.read(relations);
-                failed.extend(pairs.iter().filter(|p| right.contains(*p)).map(|(a, _)| a));
+                failed.extend(
+                    pairs
+                        .iter()
+                        .filter(|p| right.contains(*p))
+                        .map(|(a, _)| a.clone()),
+                );
             }
         }
         Answer {
@@ -210,7 +247,11 @@ impl Clause {
 }
 
 impl Model {
-    pub fn evaluate(&self, graph: &Snapshot) -> Result<Report> {
+    pub fn law_names(&self) -> impl Iterator<Item = &str> {
+        self.laws.iter().map(|law| law.name.as_str())
+    }
+
+    fn derive(&self, graph: &Snapshot) -> Result<Relations> {
         for kind in &self.kinds {
             ensure!(
                 graph.entities.contains_key(kind),
@@ -223,6 +264,10 @@ impl Model {
                 .get(name)
                 .with_context(|| format!("missing relation: {name}"))?;
             for (a, b) in pairs {
+                ensure!(
+                    a == b || !self.sets.contains(name),
+                    "non-identity pair in set {name}"
+                );
                 if !graph.entities[from].contains(a) || !graph.entities[to].contains(b) {
                     bail!("unknown endpoint: {a} {name} {b}");
                 }
@@ -232,6 +277,11 @@ impl Model {
         for (name, expression) in &self.definitions {
             relations.insert(name.clone(), expression.evaluate(&relations));
         }
+        Ok(relations)
+    }
+
+    pub fn evaluate(&self, graph: &Snapshot) -> Result<Report> {
+        let relations = self.derive(graph)?;
         let mut report = Report::default();
         for law in &self.laws {
             if law.evaluate(graph, &relations).failures > 0 {

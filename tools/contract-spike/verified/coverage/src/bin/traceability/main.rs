@@ -1,4 +1,4 @@
-mod model;
+use binding_coverage_experiment::model;
 
 use std::collections::BTreeSet;
 use std::fmt::Write;

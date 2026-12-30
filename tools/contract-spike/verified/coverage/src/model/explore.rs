@@ -15,6 +15,50 @@ struct Search<'a> {
 }
 
 impl Model {
+    /// Search for one witness by iteration from empty outputs. Only the planner
+    /// uses this method. Observations must supply every field to `evaluate`.
+    pub fn complete(&self, mut graph: Snapshot) -> Result<Snapshot> {
+        let mut equations = Vec::new();
+        for name in self
+            .inputs
+            .keys()
+            .filter(|n| !graph.relations.contains_key(*n))
+        {
+            let mut matches = self.laws.iter().filter(|law| {
+                law.left.name == *name
+                    && !law.left.reverse
+                    && matches!(law.test, Test::Equal(_) | Test::Empty)
+            });
+            let law = matches
+                .next()
+                .with_context(|| format!("no equation for {name}"))?;
+            ensure!(matches.next().is_none(), "multiple equations for {name}");
+            equations.push((name, &law.test));
+        }
+        for (name, _) in &equations {
+            graph.relations.insert((*name).clone(), Pairs::new());
+        }
+        for _ in 0..64 {
+            let relations = self.derive(&graph)?;
+            let mut changed = false;
+            for (name, test) in &equations {
+                if let Test::Equal(rhs) = test {
+                    let value = rhs.read(&relations);
+                    if graph.relations[*name] != *value {
+                        graph.relations.insert((*name).clone(), value.into_owned());
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                let failures = self.evaluate(&graph)?.violations;
+                ensure!(failures.is_empty(), "invalid witness: {failures:?}");
+                return Ok(graph);
+            }
+        }
+        bail!("no fixed point in 64 steps")
+    }
+
     pub fn explore(&self, limit: usize) -> Result<Witnesses> {
         ensure!(
             limit <= 5 && self.kinds.len() <= 6,
@@ -60,7 +104,9 @@ impl Search<'_> {
         for (name, (from, to)) in &self.model.inputs {
             for a in &graph.entities[from] {
                 for b in &graph.entities[to] {
-                    possible.push((name, (a, b)));
+                    if a == b || !self.model.sets.contains(name) {
+                        possible.push((name, (a, b)));
+                    }
                 }
             }
         }

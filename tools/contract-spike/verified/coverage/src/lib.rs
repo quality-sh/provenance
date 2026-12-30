@@ -6,6 +6,9 @@ use std::process::Command;
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 
+pub mod lifecycle;
+pub mod model;
+
 #[derive(Deserialize)]
 struct Page<T> {
     nodes: Vec<T>,
@@ -80,7 +83,14 @@ pub struct Provenance {
 }
 
 impl Provenance {
-    fn run(&self, args: &[&str]) -> Result<Vec<u8>> {
+    pub fn in_repo(&self, repo: &Path) -> Self {
+        Self {
+            binary: self.binary.clone(),
+            repo: repo.to_owned(),
+        }
+    }
+
+    pub fn run(&self, args: &[&str]) -> Result<Vec<u8>> {
         let output = Command::new(&self.binary)
             .current_dir(&self.repo)
             .args(args)

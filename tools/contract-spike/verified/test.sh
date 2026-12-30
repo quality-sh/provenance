@@ -10,7 +10,7 @@ cp -rf coverage/Cargo.toml coverage/src "$work/coverage/"
 cp -rf models "$work/"
 # The domain and interpreter tests need no open conjectures.
 mkdir "$work/relations"
-cp -f relations/*.domain "$work/relations/"
+cp -f relations/*.domain relations/*.links "$work/relations/"
 cd "$work"
 cat > models/Inventory.domain <<'END'
 domain Inventory {
