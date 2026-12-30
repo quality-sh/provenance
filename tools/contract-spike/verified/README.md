@@ -67,6 +67,13 @@ dictionary cache. Use `PROVENANCE` to select the CLI.
 - `make interactions` runs the union once. Each test name lists the
   plans that use it. A failed law fails the test in each such plan.
 
+The generator also lists the original archive goals that each plan
+misses. It checks the goals against the predicted results of cases
+that start with all records live. The original goals assume this initial
+state. For example, a link to a previously archived parent does not
+show that the archive followed two branches of a diamond. Run
+`make lifecycle` for the original cases.
+
 The planner tries graphs of three to five Requirements. It selects
 record 1 for archive. The last child must have a parent that would
 enter the archive on approval. The planner uses the same child and
@@ -87,6 +94,11 @@ For a merge, one branch archives record 2. The other branch adds the
 child under record 2 and at least one other parent. Git uses the CLI
 merge driver. The test checks the initial links and statuses after
 the merge. It then requests the archive of record 1.
+
+If a child stays live, the placement law removes all its archived
+parent links. A CLI that removes only the links to parents in the
+current cascade fails this check after a merge. Compare each case
+with the unchanged CLI before you count a mutation as detected.
 
 The domain supplies the predicted archive membership. The experiment
 selects the factors and the two groups for mixed coverage. The planner

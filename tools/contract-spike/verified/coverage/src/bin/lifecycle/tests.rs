@@ -205,3 +205,40 @@ fn mixed_coverage_exercises_both_merged_outcomes_and_orderings() {
             && row.factors[2] == 2));
     }
 }
+
+// Check the plan against independent goals. A goal can have many witnesses.
+#[test]
+fn archive_audit_distinguishes_missing_goals_from_missing_exact_fixtures() {
+    use binding_coverage_experiment::lifecycle::Interaction;
+    let goals = "conjectures Lifecycle {
+        let childLinks = parents / accept
+        let children = sources childLinks
+        let indirect = cascade - children
+        conjecture anyChild : empty children
+        conjecture grandchild : empty indirect
+        conjecture declaration : empty declare
+    }";
+    let suite = [
+        Interaction {
+            case: Case::new(&[0, 1, 2, 4], Action::Accept),
+            factors: [1, 0, 2, 0, 0, 0],
+            suites: vec!["long"],
+        },
+        Interaction {
+            case: Case::new(&[0, 1, 2], Action::Accept),
+            factors: [1, 0, 1, 0, 0, 0],
+            suites: vec!["short"],
+        },
+        Interaction {
+            case: Case {
+                prior: true,
+                ..Case::new(&[0, 1, 1, 2, 12], Action::Accept)
+            },
+            factors: [2, 0, 2, 1, 0, 0],
+            suites: vec!["short"],
+        },
+    ];
+    let gaps = super::archive_gaps(goals, &suite).unwrap();
+    assert!(gaps["long"].is_empty());
+    assert_eq!(gaps["short"], ["grandchild"]);
+}
