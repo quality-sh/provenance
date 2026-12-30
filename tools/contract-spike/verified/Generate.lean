@@ -1,11 +1,11 @@
 import Language
 import LeanTarget
-import PythonTarget
+import RustTarget
 
 private def generate (text : String) : Verified.Result (String × String × String) := do
   if let _ :: ("set" :: _) :: _ := Verified.lines text then
     let m ← SetModel.parse text
-    return (m.name, "py", PythonTarget.render m)
+    return (m.name, "rs", RustTarget.render m)
   let m ← Verified.parse text
   return (m.name, "lean", LeanTarget.render m)
 

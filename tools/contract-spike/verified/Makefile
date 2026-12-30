@@ -1,12 +1,17 @@
 export LEAN_PATH := build
 export PATH := $(CURDIR)/build/lean/bin:$(PATH)
 LEAN := lean -DwarningAsError=true
+export CARGO_TARGET_DIR := $(CURDIR)/build/target
 
 .PHONY: generate verify test dogfood
 generate: verify build/generate
 	@rm -rf staging
 	@mkdir staging
 	@build/generate
+	@set -e; for file in staging/*.rs; do \
+	  test -f "$$file" || continue; \
+	  rustc --edition 2021 --crate-name checker --crate-type lib --emit metadata --out-dir build "$$file"; \
+	done
 	@set -e; for file in staging/*.lean; do \
 	  test -f "$$file" || continue; \
 	  name=$$(basename "$$file" .lean); \
@@ -25,15 +30,15 @@ build/Language.olean: Verified.lean Language.lean lean-toolchain Makefile
 	@$(LEAN) -o build/Verified.olean -c build/Verified.c Verified.lean
 	@$(LEAN) -o $@ -c build/Language.c Language.lean
 
-build/generate: build/Language.olean LeanTarget.lean SetModel.lean PythonTarget.lean Generate.lean
-	@set -e; for name in LeanTarget SetModel PythonTarget Generate; do \
+build/generate: build/Language.olean LeanTarget.lean SetModel.lean RustTarget.lean Generate.lean
+	@set -e; for name in LeanTarget SetModel RustTarget Generate; do \
 	  $(LEAN) -o "build/$$name.olean" -c "build/$$name.c" "$$name.lean"; \
 	done
 	@leanc -O2 -o $@ build/Verified.c build/Language.c build/LeanTarget.c \
-	  build/SetModel.c build/PythonTarget.c build/Generate.c
+	  build/SetModel.c build/RustTarget.c build/Generate.c
 
 test:
 	@sh test.sh
 
 dogfood: generate
-	@python3 -B provenance_coverage.py
+	@PROVENANCE_CI_LOCAL=1 cargo run --quiet --manifest-path coverage/Cargo.toml

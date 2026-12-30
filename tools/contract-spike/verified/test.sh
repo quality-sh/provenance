@@ -4,7 +4,9 @@
 set -eu
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-cp -f *.lean Makefile lean-toolchain test_coverage.py provenance_coverage.py "$work/"
+cp -f *.lean Makefile lean-toolchain "$work/"
+mkdir "$work/coverage"
+cp -rf coverage/Cargo.toml coverage/src "$work/coverage/"
 cp -rf models "$work/"
 cd "$work"
 cat > models/Inventory.domain <<'END'
@@ -14,7 +16,7 @@ domain Inventory {
 }
 END
 make
-python3 -B test_coverage.py
+PROVENANCE_CI_LOCAL=1 cargo test --manifest-path coverage/Cargo.toml
 export LEAN_PATH=build:generated
 lean Test.lean > axioms || { cat axioms; exit 1; }
 cat axioms

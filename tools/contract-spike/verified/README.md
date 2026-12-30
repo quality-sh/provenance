@@ -6,12 +6,13 @@ in `build/lean/`. The generator uses only the Lean distribution.
 
 The build reads `models/Name.domain` and writes files to `generated/`.
 Quantity models produce Lean modules with proofs. Set models produce
-experimental Python modules. The proofs do not cover sets or Python.
+experimental Rust modules. The build uses `rustc` to check each module.
+The proofs do not cover sets or the Rust target.
 Use the output only after a successful build.
 
 ## Check Provenance with its own graph
 
-Run `make dogfood` with Python 3 and the current Provenance CLI.
+Run `make dogfood` with Cargo and the current Provenance CLI.
 The build uses `build/provenance` if present, then `provenance` on `PATH`.
 To test a separate checkout, use absolute paths:
 
@@ -35,10 +36,10 @@ law lifecycle      : inactiveBindings = bound & inactive
 law identity       : unknownBindings  = bound - known
 ```
 
-[The projection](provenance_coverage.py) reads all pages of Rule search,
+[The Rust projection](coverage/src/main.rs) reads all pages of Rule search,
 including terminal records. It runs a full `check --bindings` and reads
 the evidence sites and the reported findings separately. The generated
-Python module compares Rule identities and lists missing and unexpected
+Rust module compares Rule identities and lists missing and unexpected
 members. Two sets of the same size can disagree.
 
 This checks how the scanner derives findings from observed sites. It
@@ -119,7 +120,7 @@ The test reverses the subtraction for a decrease in both the compiler
 and the definition of meaning. They still agree, but `make verify`
 rejects the change.
 
-## What each generated file checks
+## What each generated Lean file checks
 
 [Language.lean](Language.lean) defines the interpretation of source text.
 [LeanTarget.lean](LeanTarget.lean) emits a specialized function and a
