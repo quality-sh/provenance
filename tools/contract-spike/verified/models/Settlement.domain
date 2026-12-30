@@ -1,0 +1,10 @@
+domain Settlement {
+  fact amount : Cents
+
+  state senderBalance    : Cents
+  state recipientBalance : Cents
+
+  law positive : amount > 0
+  law debit    : senderBalance.decrease = amount
+  law funds    : conserve senderBalance + recipientBalance
+}

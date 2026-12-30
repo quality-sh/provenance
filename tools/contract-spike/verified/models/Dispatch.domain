@@ -1,0 +1,11 @@
+domain Dispatch {
+  fact quantity : Items
+
+  state warehouse : Items
+  state inTransit : Items
+  state delivered : Items
+
+  law release : warehouse.decrease = quantity
+  law pending : delivered.before = delivered.after
+  law stock   : conserve warehouse + inTransit + delivered
+}

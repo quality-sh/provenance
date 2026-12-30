@@ -1,5 +1,12 @@
 # Compile a behavioural contract
 
+To generate files with a machine-checked proof, start with the
+[Lean experiment](verified/README.md). It uses a small language for
+quantities and changes. Run `make -C tools/contract-spike/verified`
+from the repository root.
+
+## JavaScript experiment
+
 Use Node 22 or later. Run these commands in `tools/contract-spike`.
 The compiler needs no packages and no Provenance database.
 

@@ -1,0 +1,70 @@
+# Generate a checker and its proof
+
+Run `make` in this directory with Lean 4.22.0 and `leanc` on `PATH`.
+Elan reads `lean-toolchain`. The build can also use a local toolchain
+in `build/lean/`. The generator uses only the Lean distribution.
+
+Edit [models/Settlement.domain](models/Settlement.domain) and run `make`
+again. Each `models/Name.domain` produces a Lean module in `generated/`.
+The build checks the proofs before it replaces the previous output.
+Use the output only after a successful build.
+
+```lean
+import Settlement
+
+#eval Settlement.check
+  { amount := 4 }
+  { senderBalance := 7, recipientBalance := 3 }
+  { senderBalance := 3, recipientBalance := 7 }
+```
+
+Save this example as `Example.lean` and run
+`LEAN_PATH=build:generated lean Example.lean`. The result is `true`.
+The checker uses the supplied facts and states. It does not parse the
+model when it runs.
+
+## Write a declaration
+
+Use one declaration per line. Separate tokens with spaces. Start domain
+names and units with an upper-case letter. Start other names with a
+lower-case letter. Declare each field before you use it.
+
+- A `fact` has one value for the transition. A `state` has a value
+  `.before` and a value `.after`. Both values are natural numbers.
+- Use `.increase` for the final value minus the initial value.
+  Use `.decrease` for the reverse. Both differences are signed.
+- A named `law` compares quantities with `=` or `>`. Units must match.
+  The literal `0` can have any unit. `conserve` compares the totals
+  before and after the transition. It takes a sum of state names.
+
+The settlement example covers two distinct account balances. The
+projection must select the intended accounts. This experiment has no
+entity maps, lists or model search. The JavaScript experiment has
+different syntax and a wider set of operations.
+
+## What Lean checks
+
+[Verified.lean](Verified.lean) defines the meaning of the laws separately
+from the code that checks them. `compile_correct` proves both directions
+for every model and every assignment of natural numbers. The compiled
+check accepts exactly when all of the model's laws hold. For example,
+`net_correct` proves that the sum of signed changes equals the difference
+between the two totals for a list of any length.
+
+[Language.lean](Language.lean) defines the interpretation of source text.
+[LeanTarget.lean](LeanTarget.lean) emits a specialized function and a
+theorem for each file. Lean reads the original text with `include_str`.
+It checks that the emitted function agrees with the compiler on that
+text for all assignments. A new target can consume the same intermediate
+terms and tests. Each target needs its own evidence of agreement.
+
+The parser defines the grammar here. No independent proof relates it
+to an external grammar or to a person's intent. The proof also does not
+establish that observations are accurate, that a model has a solution,
+or that native machine code preserves Lean semantics.
+
+Run `make test` to check the examples and inspect the proof axioms.
+[Test.lean](Test.lean) proves that the recipient gets the specified
+amount for every accepted settlement. The test also changes the emitted
+comparison and the original declaration separately. Both changes must
+invalidate the proof.

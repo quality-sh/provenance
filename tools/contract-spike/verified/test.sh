@@ -1,0 +1,59 @@
+#!/bin/sh
+# Exercise the complete build in a separate directory. A bad declaration
+# or a change to the generated checker must fail the build or the proof.
+set -eu
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp -f *.lean Makefile lean-toolchain "$work/"
+cp -rf models "$work/"
+cd "$work"
+cat > models/Inventory.domain <<'END'
+domain Inventory {
+  state stock : Items
+  law restock : stock.increase > 0
+}
+END
+make
+export LEAN_PATH=build:generated
+lean Test.lean > axioms || { cat axioms; exit 1; }
+cat axioms
+if grep -E 'sorryAx|ofReduceBool' axioms; then exit 1; fi
+
+disagree() {
+  if lean generated/Settlement.lean > errors 2>&1; then
+    echo 'The proof accepted a different checker.' >&2
+    exit 1
+  fi
+  grep -q 'rfl' errors || { cat errors; exit 1; }
+}
+sed -i 's/ > / >= /' generated/Settlement.lean
+disagree
+sed -i 's/ >= / > /' generated/Settlement.lean
+sed -i 's/amount > 0/amount = 0/' models/Settlement.domain
+disagree
+sed -i 's/amount = 0/amount > 0/' models/Settlement.domain
+
+reject() {
+  sed "$1" models/Settlement.domain > models/Broken.domain
+  sed -i 's/domain Settlement/domain Broken/' models/Broken.domain
+  if make > errors 2>&1; then
+    echo 'The build accepted an invalid declaration.' >&2
+    exit 1
+  fi
+  grep -Fq "$2" errors || { cat errors; exit 1; }
+  test ! -f generated/Broken.lean
+}
+reject 's/amount : Cents/amount : Seconds/' 'incompatible units'
+reject 's/senderBalance.decrease/unknown.decrease/' 'unknown state'
+reject 's/recipientBalance : Cents/senderBalance : Cents/' 'duplicate field'
+reject 's/law debit/law funds/' 'duplicate law'
+reject 's/amount > 0/amount > 0 nonsense/' 'invalid expression'
+reject 's/amount : Cents/amount : Cents\n  fact conserve : Cents/' 'reserved name'
+rm -f models/Broken.domain
+
+sed -i 's/"  rfl"/"  sorry"/' LeanTarget.lean
+if make > errors 2>&1; then
+  echo 'The build accepted an unfinished proof.' >&2
+  exit 1
+fi
+grep -q 'sorry' errors || { cat errors; exit 1; }
