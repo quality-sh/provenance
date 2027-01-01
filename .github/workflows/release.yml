@@ -65,7 +65,7 @@ jobs:
             (( SECONDS < deadline )) || { echo "::error::timed out waiting for CI."; exit 1; }
             sleep 30
           done
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy, rustfmt
@@ -125,7 +125,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/macos-fix-certs
       - uses: ./.github/actions/setup-socket-firewall
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy, rustfmt
@@ -280,7 +280,7 @@ jobs:
       - name: Restore composed review assets
         shell: bash
         run: tar -xzf target/review-artifact/review-composed.tar.gz
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           # Cargo generates the archive checksum. RUST_TOOLCHAIN is an exact
           # version, so a rerun of a release packages the same bytes and can
