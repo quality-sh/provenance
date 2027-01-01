@@ -1,8 +1,8 @@
 use provenance_macros::verifies;
 use provenance_ste100::{
-    check_descriptive_with_dictionary, classify_vocabulary, DictionaryEntry, DictionaryImport,
-    DictionaryImportIdentity, DictionaryStatus, FindingKind, PartOfSpeech, RuleNumber, Span,
-    StandardIssue, VocabularyCategory,
+    DictionaryEntry, DictionaryImport, DictionaryImportIdentity, DictionaryStatus, FindingKind,
+    PartOfSpeech, RuleNumber, Span, StandardIssue, VocabularyCategory,
+    check_descriptive_with_dictionary, classify_vocabulary,
 };
 
 fn entry(
@@ -463,4 +463,37 @@ fn an_unrelated_unapproved_word_still_gives_a_finding_next_to_an_inflected_name(
         rule_one_one_words_with_names("The registry bfrobnicates the bzorps.", &["bzorp"]),
         ["bfrobnicates"]
     );
+}
+
+#[test]
+#[verifies("rule_ste_dictionary_unapproved_word", examples)]
+fn cli_option_flags_and_dotfiles_are_treated_as_identifiers() {
+    let dictionary = fixture_dictionary();
+    for text in [
+        "With --bbbad or -b, the tool stays.",
+        "With --smart-bbbad and --raw-bbbad0, the tool stays.",
+        "Pass -c/--bbbad or --bbbad=value to keep it.",
+        "Read .bbbad and .rgignore before it stays.",
+    ] {
+        let report = check_descriptive_with_dictionary(text, &dictionary, &[]);
+        assert!(
+            report.findings.is_empty(),
+            "text={text} findings={:?}",
+            report.findings
+        );
+    }
+    // Ordinary hyphenated prose and bullet dashes must still be checked!
+    for (text, expected) in [
+        ("Use pre-bbbad text.", "bbbad"),
+        ("- bbbad stays.", "bbbad"),
+        ("End. bbbad stays.", "bbbad"),
+    ] {
+        let report = check_descriptive_with_dictionary(text, &dictionary, &[]);
+        let bad: Vec<_> = report
+            .findings
+            .iter()
+            .map(|f| &text[f.span.start..f.span.end])
+            .collect();
+        assert_eq!(bad, vec![expected], "text={text}");
+    }
 }

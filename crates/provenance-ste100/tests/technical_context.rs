@@ -1,19 +1,25 @@
 use provenance_macros::verifies;
 use provenance_ste100::{
-    check_descriptive_with_dictionary, DictionaryEntry, DictionaryImport, DictionaryImportIdentity,
-    DictionaryStatus, PartOfSpeech, RuleNumber, StandardIssue,
+    DictionaryEntry, DictionaryImport, DictionaryImportIdentity, DictionaryStatus, PartOfSpeech,
+    RuleNumber, StandardIssue, check_descriptive_with_dictionary,
 };
 
 // Give the checker only adverse evidence. No project glossary or PDF is necessary.
 fn dictionary() -> DictionaryImport {
     let mut entries = Vec::new();
     for (class, words) in [
-        (PartOfSpeech::Noun, "backup program application option base"),
-        (PartOfSpeech::Adjective, "main prompt"),
+        (
+            PartOfSpeech::Noun,
+            "backup program application option base flag key label order default zero case route request match",
+        ),
+        (
+            PartOfSpeech::Adjective,
+            "main prompt major minor build true false",
+        ),
         (PartOfSpeech::Conjunction, "provided"),
         (
             PartOfSpeech::Verb,
-            "file filter enter search log key save delete click drag drop press copy store enable clear minimize run list modify bzorple",
+            "file filter enter search log key save delete click drag drop press copy store enable clear minimize run list modify bzorple return match ignore skip sort order evaluate escape register dispatch fail",
         ),
     ] {
         entries.extend(words.split_whitespace().map(|word| DictionaryEntry {
@@ -186,4 +192,47 @@ fn only_the_technical_use_gets_an_exception() {
         rejected("Enter the room. Enter the code.", &["enter".into()]),
         ["Enter"]
     );
+}
+
+#[test]
+#[verifies("rule_ste_technical_context", examples)]
+fn software_technical_lexicon_accepts_software_context_and_rejects_general_prose() {
+    for text in [
+        "By default, ripgrep ignores hidden files when it searches a directory.",
+        "The jq program runs the filter and returns an error on invalid input.",
+        "Sort object keys in alphabetical order.",
+        "Match a single character against the pattern.",
+        "Escape metacharacters in the input string.",
+        "The parser fails with an error when validation fails.",
+        "Return true when the major version matches.",
+        "Skip hidden files in the directory.",
+        "Handle HTTP requests with a route handler.",
+        "Register a route handler for incoming requests.",
+        "Use default options for case sensitivity.",
+        "Build metadata tags allow leading zeros.",
+        "Evaluate the version requirement against a release.",
+        "Order versions by major and minor numbers.",
+        "The command returns an exit code of zero.",
+    ] {
+        assert_eq!(rejected(text, &[]), Vec::<&str>::new(), "{text}");
+    }
+    // General non-software uses MUST still be rejected!
+    for (text, expected) in [
+        ("Turn the brass key.", "key"),
+        ("Give the order.", "order"),
+        ("In that case, stop.", "case"),
+        ("Search the cabin.", "Search"),
+        ("Return the wrench.", "Return"),
+        ("Ignore the pilot.", "Ignore"),
+        ("Skip the meal.", "Skip"),
+        ("Escape the building.", "Escape"),
+        ("Make a request.", "request"),
+        ("Take the main route.", "main"),
+    ] {
+        let got = rejected(text, &[]);
+        assert!(
+            got.contains(&expected),
+            "expected '{expected}' to be rejected in '{text}', got {got:?}"
+        );
+    }
 }

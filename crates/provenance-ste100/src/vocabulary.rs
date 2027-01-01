@@ -148,6 +148,7 @@ pub struct Token {
 
 fn scan_tokens(text: &str) -> Vec<Token> {
     let mut tokens = Vec::new();
+    let literal_spans = cli_and_dotfile_spans(text);
     let characters: Vec<(usize, char)> = text.char_indices().collect();
     let mut position = 0;
 
@@ -164,16 +165,101 @@ fn scan_tokens(text: &str) -> Vec<Token> {
         let end = characters[close].0 + characters[close].1.len_utf8();
         let before = characters[..position].last().map(|(_, prior)| *prior);
         let after = characters.get(close + 1).map(|(_, next)| *next);
+        let in_literal = literal_spans
+            .iter()
+            .any(|&(lit_start, lit_end)| lit_start <= start && end <= lit_end);
         tokens.push(Token {
             start,
             end,
             folded: text[start..end].to_lowercase(),
-            identifier: is_identifier_edge(before) || is_identifier_edge(after),
+            identifier: in_literal || is_identifier_edge(before) || is_identifier_edge(after),
         });
         position = close + 1;
     }
 
     tokens
+}
+
+/// Finds byte ranges of CLI option literals (`--files`, `--smart-case`, `-c`, `-S`)
+/// and dotfiles (`.rgignore`, `.ignore`) so their alphabetic parts are treated as
+/// code identifiers rather than English prose words. Ordinary hyphenated prose
+/// (`pre-release`, `user-defined`) and bullet lists (`- Ensure ...`) are excluded.
+fn cli_and_dotfile_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let prev_ok = i == 0 || is_literal_boundary(bytes[i - 1]);
+        if prev_ok && bytes[i] == b'-' {
+            // Long option: --foo, --smart-case, --raw-output0, --output=file
+            if i + 2 < bytes.len() && bytes[i + 1] == b'-' && bytes[i + 2].is_ascii_alphabetic() {
+                let mut end = i + 3;
+                while end < bytes.len() && is_flag_body(bytes[end]) {
+                    end += 1;
+                }
+                while end > i + 2 && bytes[end - 1] == b'.' {
+                    end -= 1;
+                }
+                spans.push((i, end));
+                i = end;
+                continue;
+            }
+            // Short option: -c, -S, -0, optionally followed by =value (e.g. -n=1)
+            if i + 1 < bytes.len() && bytes[i + 1].is_ascii_alphanumeric() {
+                let mut end = i + 2;
+                let next_ok = end == bytes.len() || is_flag_end(bytes[end]);
+                if next_ok {
+                    spans.push((i, end));
+                    i = end;
+                    continue;
+                }
+                if bytes[end] == b'=' {
+                    end += 1;
+                    while end < bytes.len() && is_flag_body(bytes[end]) {
+                        end += 1;
+                    }
+                    while end > i + 2 && bytes[end - 1] == b'.' {
+                        end -= 1;
+                    }
+                    spans.push((i, end));
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        // Dotfile literal: .ignore, .rgignore, .gitignore (no space after '.')
+        if prev_ok && bytes[i] == b'.' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_alphabetic()
+        {
+            let mut end = i + 2;
+            while end < bytes.len() && is_flag_body(bytes[end]) {
+                end += 1;
+            }
+            while end > i + 1 && bytes[end - 1] == b'.' {
+                end -= 1;
+            }
+            spans.push((i, end));
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+    spans
+}
+
+const fn is_literal_boundary(b: u8) -> bool {
+    b.is_ascii_whitespace() || matches!(b, b'(' | b'[' | b'{' | b'/' | b'`' | b'"' | b'\'' | b',')
+}
+
+const fn is_flag_end(b: u8) -> bool {
+    b.is_ascii_whitespace()
+        || matches!(
+            b,
+            b')' | b']' | b'}' | b'/' | b'`' | b'"' | b'\'' | b',' | b';' | b':' | b'.'
+        )
+}
+
+const fn is_flag_body(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'=' | b'.' | b'+')
 }
 
 fn continues_word(characters: &[(usize, char)], position: usize) -> bool {
